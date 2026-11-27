@@ -98,6 +98,58 @@ export function generateWidgetFtuiSnippet(w: DashboardWidget, indent = '    '): 
       lines.push(`${indent}  </ftui-column>`);
       break;
 
+    case 'weather-display': {
+      const cfg = w.weatherConfig || {};
+      const iconSet = esc(cfg.iconSet || 'kleinklima');
+      const isProplanta =
+        cfg.modulePreset === 'proplanta' ||
+        (cfg.modulePreset !== 'weather' &&
+          cfg.modulePreset !== 'openweathermap' &&
+          w.reading === 'temperature');
+      const conditionReading = isProplanta ? 'state' : 'condition';
+      const iconReading = isProplanta ? 'condition' : 'icon';
+      const windReading = isProplanta ? 'wind' : 'wind_speed';
+      const forecastDays = cfg.forecastDays === 3 ? 3 : 4;
+
+      lines.push(`${indent}  <ftui-column gap="0.6em">`);
+      lines.push(`${indent}    <ftui-row align-items="center" justify-content="between">`);
+      lines.push(`${indent}      <ftui-weather [condition]="${dev}:${iconReading}" icon-set="${iconSet}"></ftui-weather>`);
+      lines.push(`${indent}      <ftui-column align-items="right">`);
+      lines.push(`${indent}        <ftui-label [text]="${primaryBind}"${unitAttr || ' unit="°C"'} size="4"></ftui-label>`);
+      lines.push(`${indent}        <ftui-label [text]="${dev}:${conditionReading}" color="medium"></ftui-label>`);
+      lines.push(`${indent}      </ftui-column>`);
+      lines.push(`${indent}    </ftui-row>`);
+
+      if (cfg.showMetrics !== false) {
+        lines.push(`${indent}    <ftui-row justify-content="around">`);
+        lines.push(`${indent}      <ftui-label [text]="${secondaryBind || `${dev}:humidity`}" unit="%" color="medium"></ftui-label>`);
+        lines.push(`${indent}      <ftui-label [text]="${dev}:${windReading}" unit=" km/h" color="medium"></ftui-label>`);
+        lines.push(`${indent}      <ftui-label [text]="${dev}:pressure" unit=" hPa" color="medium"></ftui-label>`);
+        lines.push(`${indent}    </ftui-row>`);
+      }
+
+      if (cfg.showForecast !== false && w.rowSpan >= 2) {
+        lines.push(`${indent}    <ftui-row justify-content="around">`);
+        for (let d = 0; d < forecastDays; d++) {
+          const fcIdx = isProplanta ? d : d + 1;
+          const highReading = isProplanta ? `fc${fcIdx}_tempMax` : `fc${fcIdx}_high_c`;
+          const lowReading = isProplanta ? `fc${fcIdx}_tempMin` : `fc${fcIdx}_low_c`;
+          const fcIconReading = isProplanta ? `fc${fcIdx}_weatherDay` : `fc${fcIdx}_icon`;
+          lines.push(`${indent}      <ftui-column align-items="center">`);
+          if (!isProplanta) {
+            lines.push(`${indent}        <ftui-label [text]="${dev}:fc${fcIdx}_day_of_week" size="0" color="medium"></ftui-label>`);
+          }
+          lines.push(`${indent}        <ftui-weather [condition]="${dev}:${fcIconReading}" icon-set="${iconSet}" size="1"></ftui-weather>`);
+          lines.push(`${indent}        <ftui-label [text]="${dev}:${highReading}" unit="°"></ftui-label>`);
+          lines.push(`${indent}        <ftui-label [text]="${dev}:${lowReading}" unit="°" color="medium"></ftui-label>`);
+          lines.push(`${indent}      </ftui-column>`);
+        }
+        lines.push(`${indent}    </ftui-row>`);
+      }
+      lines.push(`${indent}  </ftui-column>`);
+      break;
+    }
+
     case 'clock':
       lines.push(`${indent}  <ftui-column align-items="center">`);
       lines.push(`${indent}    <ftui-clock format="hh:mm" size="4"></ftui-clock>`);

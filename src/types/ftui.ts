@@ -29,10 +29,21 @@ export type WidgetType =
   | 'energy'
   | 'contact'
   | 'weather'
+  | 'weather-display'
   | 'clock'
   | 'media'
   | 'chart'
   | 'scene';
+
+export type WeatherModulePreset = 'auto' | 'weather' | 'openweathermap' | 'proplanta';
+
+export interface WeatherDisplayConfig {
+  modulePreset?: WeatherModulePreset;
+  showForecast?: boolean;
+  showMetrics?: boolean;
+  forecastDays?: 3 | 4;
+  iconSet?: 'kleinklima' | 'owm' | 'basmilius';
+}
 
 export type WidgetAccent = 'amber' | 'sky' | 'emerald' | 'rose' | 'indigo' | 'slate';
 
@@ -78,6 +89,7 @@ export interface DashboardWidget {
   colSpan: number;
   rowSpan: number;
   sceneCommand?: string;
+  weatherConfig?: WeatherDisplayConfig;
 }
 
 export type PageBackgroundType = 'none' | 'pattern' | 'image';

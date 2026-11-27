@@ -5,6 +5,8 @@ import {
   DashboardPage,
   DashboardWidget,
   FhemDevice,
+  WeatherDisplayConfig,
+  WeatherModulePreset,
   WidgetAccent,
   WidgetIconName,
   WidgetType,
@@ -218,9 +220,24 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
           </label>
           <select
             value={selectedWidget.type}
-            onChange={(e) =>
-              onUpdateWidget(selectedWidget.id, { type: e.target.value as WidgetType })
-            }
+            onChange={(e) => {
+              const nextType = e.target.value as WidgetType;
+              if (nextType === 'weather-display' && !selectedWidget.weatherConfig) {
+                onUpdateWidget(selectedWidget.id, {
+                  type: nextType,
+                  unit: selectedWidget.unit || '°C',
+                  weatherConfig: {
+                    modulePreset: 'auto',
+                    showForecast: true,
+                    showMetrics: true,
+                    forecastDays: 4,
+                    iconSet: 'kleinklima',
+                  },
+                });
+                return;
+              }
+              onUpdateWidget(selectedWidget.id, { type: nextType });
+            }}
             className="w-full h-9 px-2.5 text-xs rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
           >
             {WIDGET_TEMPLATES.map((tpl) => (
@@ -246,10 +263,22 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                 value={selectedWidget.deviceName}
                 onChange={(e) => {
                   const dev = devices.find((d) => d.name === e.target.value);
+                  const preferredWeatherReading =
+                    selectedWidget.type === 'weather-display' && dev
+                      ? 'temp_c' in dev.readings
+                        ? 'temp_c'
+                        : 'temperature' in dev.readings
+                        ? 'temperature'
+                        : undefined
+                      : undefined;
                   const firstReading = dev ? Object.keys(dev.readings)[0] || 'state' : 'state';
                   onUpdateWidget(selectedWidget.id, {
                     deviceName: e.target.value,
-                    reading: dev && selectedWidget.reading in dev.readings ? selectedWidget.reading : firstReading,
+                    reading:
+                      preferredWeatherReading ||
+                      (dev && selectedWidget.reading in dev.readings
+                        ? selectedWidget.reading
+                        : firstReading),
                   });
                 }}
                 className="w-full h-9 px-2.5 text-xs font-mono rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
@@ -314,6 +343,129 @@ export const RightInspector: React.FC<RightInspectorProps> = ({
                   </option>
                 ))}
               </select>
+            </div>
+          </div>
+        )}
+
+        {/* Weather-Display Specific Module Options */}
+        {selectedWidget.type === 'weather-display' && (
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800/80 space-y-2.5">
+            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              Wetter-Anzeige Optionen
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  FHEM-Modul
+                </label>
+                <select
+                  value={selectedWidget.weatherConfig?.modulePreset || 'auto'}
+                  onChange={(e) =>
+                    onUpdateWidget(selectedWidget.id, {
+                      weatherConfig: {
+                        ...selectedWidget.weatherConfig,
+                        modulePreset: e.target.value as WeatherModulePreset,
+                      },
+                    })
+                  }
+                  className="w-full h-8 px-2 text-xs rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                >
+                  <option value="auto">Automatisch</option>
+                  <option value="weather">FHEM Weather</option>
+                  <option value="openweathermap">OpenWeatherMap</option>
+                  <option value="proplanta">PROPLANTA</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                  FTUI3 Icon-Set
+                </label>
+                <select
+                  value={selectedWidget.weatherConfig?.iconSet || 'kleinklima'}
+                  onChange={(e) =>
+                    onUpdateWidget(selectedWidget.id, {
+                      weatherConfig: {
+                        ...selectedWidget.weatherConfig,
+                        iconSet: e.target.value as WeatherDisplayConfig['iconSet'],
+                      },
+                    })
+                  }
+                  className="w-full h-8 px-2 text-xs font-mono rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                >
+                  <option value="kleinklima">kleinklima</option>
+                  <option value="owm">owm</option>
+                  <option value="basmilius">basmilius</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Vorhersage-Zeitraum
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {([3, 4] as const).map((days) => {
+                  const activeDays = selectedWidget.weatherConfig?.forecastDays === 3 ? 3 : 4;
+                  return (
+                    <button
+                      key={days}
+                      type="button"
+                      onClick={() =>
+                        onUpdateWidget(selectedWidget.id, {
+                          weatherConfig: {
+                            ...selectedWidget.weatherConfig,
+                            forecastDays: days,
+                          },
+                        })
+                      }
+                      className={`h-8 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                        activeDays === days
+                          ? 'border-sky-500 bg-sky-500/12 text-sky-600 dark:text-sky-400'
+                          : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-900'
+                      }`}
+                    >
+                      {days} Tage
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5 pt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedWidget.weatherConfig?.showMetrics !== false}
+                  onChange={(e) =>
+                    onUpdateWidget(selectedWidget.id, {
+                      weatherConfig: {
+                        ...selectedWidget.weatherConfig,
+                        showMetrics: e.target.checked,
+                      },
+                    })
+                  }
+                  className="accent-sky-500"
+                />
+                <span>Detailwerte (Feuchte, Wind, Druck)</span>
+              </label>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedWidget.weatherConfig?.showForecast !== false}
+                  onChange={(e) =>
+                    onUpdateWidget(selectedWidget.id, {
+                      weatherConfig: {
+                        ...selectedWidget.weatherConfig,
+                        showForecast: e.target.checked,
+                      },
+                    })
+                  }
+                  className="accent-sky-500"
+                />
+                <span>Mehr-Tage-Vorhersage anzeigen</span>
+              </label>
             </div>
           </div>
         )}

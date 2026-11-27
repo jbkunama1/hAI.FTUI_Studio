@@ -296,6 +296,51 @@ export const DEFAULT_FHEM_DEVICES: FhemDevice[] = [
     setList: ['update'],
   },
   {
+    name: 'OpenWeather_Standort',
+    alias: 'OpenWeatherMap Berlin',
+    room: 'Außen',
+    fhemType: 'Weather',
+    category: 'weather',
+    readings: {
+      state: 'T: 17.2 °C F: 54 % W: 16 km/h P: 1018 hPa',
+      temp_c: 17.2,
+      feelsLike: 16.4,
+      condition: 'Leicht bewölkt',
+      icon: 'partly_cloudy',
+      code: 30,
+      humidity: 54,
+      pressure: 1018,
+      wind_speed: 16,
+      wind_direction: 'NW',
+      cloudCover: 35,
+      fc1_day_of_week: 'Heute',
+      fc1_high_c: 19,
+      fc1_low_c: 10,
+      fc1_condition: 'Leicht bewölkt',
+      fc1_icon: 'partly_cloudy',
+      fc1_pop: 15,
+      fc2_day_of_week: 'Morgen',
+      fc2_high_c: 15,
+      fc2_low_c: 8,
+      fc2_condition: 'Leichter Regen',
+      fc2_icon: 'rain',
+      fc2_pop: 70,
+      fc3_day_of_week: 'So',
+      fc3_high_c: 21,
+      fc3_low_c: 11,
+      fc3_condition: 'Sonnig',
+      fc3_icon: 'sunny',
+      fc3_pop: 5,
+      fc4_day_of_week: 'Mo',
+      fc4_high_c: 18,
+      fc4_low_c: 9,
+      fc4_condition: 'Bewölkt',
+      fc4_icon: 'cloudy',
+      fc4_pop: 25,
+    },
+    setList: ['update'],
+  },
+  {
     name: 'Szene_Abendmodus',
     alias: 'Abendmodus',
     room: 'System',
@@ -397,9 +442,18 @@ export const WIDGET_TEMPLATES: WidgetTemplateInfo[] = [
   {
     type: 'weather',
     label: 'Wetterkarte',
-    description: 'Aktuelles Wetter & 3-Tage-Trend',
+    description: 'Kompaktes Wetter & 3-Tage-Trend',
     ftuiTag: 'ftui-weather',
     defaultSize: { colSpan: 2, rowSpan: 2 },
+    defaultIcon: 'cloud',
+    defaultAccent: 'sky',
+  },
+  {
+    type: 'weather-display',
+    label: 'Wetter-Anzeige',
+    description: 'FHEM Weather & OpenWeatherMap Detailansicht',
+    ftuiTag: 'ftui-weather + ftui-label',
+    defaultSize: { colSpan: 3, rowSpan: 2 },
     defaultIcon: 'cloud',
     defaultAccent: 'sky',
   },
@@ -564,14 +618,48 @@ export function createWidgetForDevice(
         colSpan: 2,
         rowSpan: 1,
       };
-    case 'weather':
+    case 'weather': {
+      const lowerType = device.fhemType.toLowerCase();
+      const isDetailedWeather =
+        lowerType.includes('weather') ||
+        lowerType.includes('openweather') ||
+        lowerType.includes('dwd') ||
+        'temp_c' in device.readings ||
+        'fc1_high_c' in device.readings;
+
+      if (isDetailedWeather) {
+        return {
+          id,
+          type: 'weather-display',
+          title: device.alias || device.name,
+          subtitle: device.fhemType,
+          deviceName: device.name,
+          reading: 'temp_c' in device.readings ? 'temp_c' : 'temperature',
+          secondaryReading: 'humidity' in device.readings ? 'humidity' : undefined,
+          unit: '°C',
+          icon: 'cloud',
+          accent: 'sky',
+          col,
+          row,
+          colSpan: 3,
+          rowSpan: 2,
+          weatherConfig: {
+            modulePreset: lowerType.includes('openweather') ? 'openweathermap' : 'weather',
+            showForecast: true,
+            showMetrics: true,
+            forecastDays: 4,
+            iconSet: 'kleinklima',
+          },
+        };
+      }
+
       return {
         id,
         type: 'weather',
         title: device.alias || device.name,
         subtitle: device.room,
         deviceName: device.name,
-        reading: 'temperature',
+        reading: 'temperature' in device.readings ? 'temperature' : 'temp_c',
         secondaryReading: 'humidity',
         unit: '°C',
         icon: 'cloud',
@@ -581,6 +669,7 @@ export function createWidgetForDevice(
         colSpan: 2,
         rowSpan: 2,
       };
+    }
     case 'scene':
       return {
         id,
@@ -645,6 +734,7 @@ export function createWidgetFromTemplate(
     energy: 'energy',
     contact: 'contact',
     weather: 'weather',
+    'weather-display': 'weather',
     media: 'media',
     chart: 'energy',
     scene: 'scene',
@@ -652,9 +742,18 @@ export function createWidgetFromTemplate(
   };
 
   const targetCat = categoryMap[type];
-  const matchedDevice = targetCat
-    ? devices.find((d) => d.category === targetCat) || devices[0]
-    : undefined;
+  const matchedDevice =
+    type === 'weather-display'
+      ? devices.find(
+          (d) =>
+            d.category === 'weather' &&
+            (d.fhemType.toLowerCase().includes('weather') ||
+              d.fhemType.toLowerCase().includes('openweather') ||
+              'temp_c' in d.readings)
+        ) || devices.find((d) => d.category === 'weather')
+      : targetCat
+      ? devices.find((d) => d.category === targetCat) || devices[0]
+      : undefined;
 
   if (type === 'clock') {
     return {
@@ -670,6 +769,46 @@ export function createWidgetFromTemplate(
       row,
       colSpan: template.defaultSize.colSpan,
       rowSpan: template.defaultSize.rowSpan,
+    };
+  }
+
+  if (type === 'weather-display') {
+    const isOwmOrWeather =
+      matchedDevice &&
+      (matchedDevice.fhemType.toLowerCase().includes('weather') ||
+        matchedDevice.fhemType.toLowerCase().includes('openweather') ||
+        'temp_c' in matchedDevice.readings);
+    const primaryReading = matchedDevice
+      ? 'temp_c' in matchedDevice.readings
+        ? 'temp_c'
+        : 'temperature' in matchedDevice.readings
+        ? 'temperature'
+        : 'state'
+      : 'temp_c';
+
+    return {
+      id,
+      type: 'weather-display',
+      title: matchedDevice ? matchedDevice.alias || matchedDevice.name : 'Wetter-Anzeige',
+      subtitle: matchedDevice ? matchedDevice.fhemType : 'Weather / OpenWeatherMap',
+      deviceName: matchedDevice?.name || '',
+      reading: primaryReading,
+      secondaryReading:
+        matchedDevice && 'humidity' in matchedDevice.readings ? 'humidity' : 'humidity',
+      unit: '°C',
+      icon: template.defaultIcon,
+      accent: template.defaultAccent,
+      col,
+      row,
+      colSpan: template.defaultSize.colSpan,
+      rowSpan: template.defaultSize.rowSpan,
+      weatherConfig: {
+        modulePreset: isOwmOrWeather ? 'weather' : 'auto',
+        showForecast: true,
+        showMetrics: true,
+        forecastDays: 4,
+        iconSet: 'kleinklima',
+      },
     };
   }
 
@@ -820,7 +959,18 @@ function inferCategory(
   if (lower.includes('rt-dn') || lower.includes('thermostat') || 'desired-temp' in readings) return 'climate';
   if (lower.includes('bl1') || lower.includes('blind') || lower.includes('rohm') || lower.includes('shutter')) return 'shutter';
   if (lower.includes('sonos') || lower.includes('mpd') || lower.includes('spotify')) return 'media';
-  if (lower.includes('proplanta') || lower.includes('weather')) return 'weather';
+  if (
+    lower.includes('proplanta') ||
+    lower.includes('weather') ||
+    lower.includes('openweather') ||
+    lower.includes('dwd') ||
+    lower.includes('darksky') ||
+    lower.includes('brightsky') ||
+    'temp_c' in readings ||
+    'fc1_high_c' in readings
+  ) {
+    return 'weather';
+  }
   if (lower.includes('sec-sc') || lower.includes('sec-rhs') || readings.state === 'open' || readings.state === 'closed' || readings.state === 'tilted') return 'contact';
   if (lower.includes('shelly') || 'power' in readings) return 'energy';
   if (lower.includes('scene') || lower.includes('notify')) return 'scene';

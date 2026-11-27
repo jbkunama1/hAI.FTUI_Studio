@@ -14,6 +14,7 @@ interface LeftSidebarProps {
 function getDeviceSummary(device: FhemDevice): string {
   const r = device.readings;
   if ('measured-temp' in r) return `${r['measured-temp']}°C · Soll ${r['desired-temp'] ?? '–'}°C`;
+  if ('temp_c' in r) return `${r.temp_c}°C${r.condition ? ` · ${r.condition}` : ''}`;
   if ('power' in r) return `${r.power} W`;
   if ('pct' in r && device.category === 'shutter') return `${r.pct}% geöffnet`;
   if ('pct' in r && device.category === 'light') return r.state === 'on' ? `An · ${r.pct}%` : 'Aus';

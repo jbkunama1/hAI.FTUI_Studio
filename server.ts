@@ -5,7 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { GoogleGenAI } from '@google/genai';
-import { createServer as createViteServer } from 'vite';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -107,6 +106,10 @@ function encodeBasicAuth(username: unknown, password: unknown): string | null {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '512kb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok' });
+  });
 
   // 1. Built-in Server-Side Gemini Page Generator
   app.post('/api/ai/generate-page', async (req, res) => {
@@ -321,12 +324,14 @@ async function startServer() {
   });
 
   if (IS_PROD) {
-    const distPath = path.resolve(__dirname, 'dist');
+    const distPath =
+      path.basename(__dirname) === 'dist' ? __dirname : path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

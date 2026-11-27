@@ -82,6 +82,7 @@ const VALID_WIDGET_TYPES: WidgetType[] = [
   'energy',
   'contact',
   'weather',
+  'weather-display',
   'clock',
   'media',
   'chart',
@@ -157,7 +158,8 @@ VERFÜGBARE WIDGET-TYPEN & EMPFOHLENE GRÖSSEN:
 - "energy": Strom/Steckdose (colSpan: 2, rowSpan: 1; reading: "power", secondaryReading: "energy_today", unit: "W")
 - "sensor": Messwert mit Sparkline (colSpan: 2, rowSpan: 1; z.B. reading: "temperature" oder "power")
 - "contact": Tür-/Fensterkontakt (colSpan: 1, rowSpan: 1; reading: "state")
-- "weather": Wetterkarte (colSpan: 2, rowSpan: 2; reading: "temperature", unit: "°C")
+- "weather": Kompakte Wetterkarte (colSpan: 2, rowSpan: 2; reading: "temperature", unit: "°C")
+- "weather-display": Ausführliche Wetter-Anzeige für FHEM Weather / OpenWeatherMap mit Wind, Luftdruck & 4-Tage-Vorhersage (colSpan: 3, rowSpan: 2; reading: "temp_c" oder "temperature", secondaryReading: "humidity", unit: "°C")
 - "media": Sonos/Medienplayer (colSpan: 2, rowSpan: 1; reading: "state", secondaryReading: "Volume")
 - "chart": 24h-Verlaufsdiagramm (colSpan: 3, rowSpan: 2; ideal für Geräte mit hasHistory: true)
 - "clock": Digitale Uhr & Datum (colSpan: 2, rowSpan: 1; deviceName: "")
@@ -308,6 +310,10 @@ export function normalizeAiPageResponse(
       reading =
         type === 'thermostat' && deviceReadings.includes('measured-temp')
           ? 'measured-temp'
+          : type === 'weather-display' && deviceReadings.includes('temp_c')
+          ? 'temp_c'
+          : type === 'weather-display' && deviceReadings.includes('temperature')
+          ? 'temperature'
           : type === 'energy' && deviceReadings.includes('power')
           ? 'power'
           : type === 'shutter' && deviceReadings.includes('pct')
@@ -323,12 +329,19 @@ export function normalizeAiPageResponse(
       secondaryReading = undefined;
     }
 
-    const colSpan = clampNum(item.colSpan, 1, columns, type === 'chart' ? 3 : 2);
+    const colSpan = clampNum(
+      item.colSpan,
+      1,
+      columns,
+      type === 'chart' || type === 'weather-display' ? 3 : 2
+    );
     const rowSpan = clampNum(
       item.rowSpan,
       1,
       4,
-      type === 'thermostat' || type === 'weather' || type === 'chart' ? 2 : 1
+      type === 'thermostat' || type === 'weather' || type === 'weather-display' || type === 'chart'
+        ? 2
+        : 1
     );
 
     const desiredCol = clampNum(item.col, 1, Math.max(1, columns - colSpan + 1), 1);
@@ -377,6 +390,16 @@ export function normalizeAiPageResponse(
           ? typeof item.sceneCommand === 'string'
             ? item.sceneCommand
             : matchedDevice?.setList[0] || 'on'
+          : undefined,
+      weatherConfig:
+        type === 'weather-display'
+          ? {
+              modulePreset: 'auto',
+              showForecast: true,
+              showMetrics: true,
+              forecastDays: 4,
+              iconSet: 'kleinklima',
+            }
           : undefined,
     });
   }
@@ -460,6 +483,7 @@ function defaultIconForType(type: WidgetType): WidgetIconName {
     case 'contact':
       return 'door';
     case 'weather':
+    case 'weather-display':
       return 'cloud';
     case 'clock':
       return 'clock';

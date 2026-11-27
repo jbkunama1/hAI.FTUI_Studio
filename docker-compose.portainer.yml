@@ -1,0 +1,13 @@
+services:
+  ftui-studio:
+    # Ersetze <dein-github-user>/<dein-repo> (kleingeschrieben) durch dein GitHub-Repository
+    image: ghcr.io/<dein-github-user>/<dein-repo>:latest
+    container_name: ftui-studio
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      # Optional: nur nötig, wenn du die integrierte Gemini-KI im Assistenten nutzen möchtest
+      # - GEMINI_API_KEY=dein_api_key

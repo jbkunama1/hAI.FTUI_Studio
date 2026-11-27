@@ -2,10 +2,15 @@ import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
+  Cloud,
+  CloudFog,
+  CloudLightning,
   CloudRain,
+  CloudSnow,
   CloudSun,
   Droplets,
   Flame,
+  Gauge,
   Minus,
   Pause,
   Play,
@@ -14,6 +19,7 @@ import {
   SkipForward,
   Square,
   Sun,
+  Umbrella,
   Volume2,
   Wind,
 } from 'lucide-react';
@@ -124,6 +130,8 @@ export const WidgetRenderer: React.FC<WidgetRendererProps> = ({
       return <ContactWidget widget={widget} device={device} onCommand={onCommand} />;
     case 'weather':
       return <WeatherWidget widget={widget} device={device} />;
+    case 'weather-display':
+      return <WeatherDisplayWidget widget={widget} device={device} accent={accent} />;
     case 'clock':
       return <ClockWidget widget={widget} />;
     case 'media':
@@ -900,6 +908,421 @@ function WeatherWidget({ widget, device }: { widget: DashboardWidget; device?: F
               </span>
             </div>
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* 8b. DETAILED WEATHER DISPLAY (FHEM Weather / OpenWeatherMap / PROPLANTA)   */
+/* -------------------------------------------------------------------------- */
+function degreesToCompass(deg: number): string {
+  const dirs = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
+  const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
+  return dirs[idx];
+}
+
+function resolveWeatherIcon(raw?: string | number): {
+  Icon: React.ComponentType<{ className?: string }>;
+  tone: string;
+} {
+  const s = String(raw ?? '').toLowerCase();
+  if (s.includes('thunder') || s.includes('gewitter') || s.includes('storm') || s.startsWith('11')) {
+    return { Icon: CloudLightning, tone: 'text-indigo-500 dark:text-indigo-400' };
+  }
+  if (s.includes('snow') || s.includes('schnee') || s.includes('sleet') || s.startsWith('13')) {
+    return { Icon: CloudSnow, tone: 'text-sky-400 dark:text-sky-300' };
+  }
+  if (
+    s.includes('rain') ||
+    s.includes('regen') ||
+    s.includes('shower') ||
+    s.includes('schauer') ||
+    s.includes('drizzle') ||
+    s.startsWith('09') ||
+    s.startsWith('10')
+  ) {
+    return { Icon: CloudRain, tone: 'text-sky-500 dark:text-sky-400' };
+  }
+  if (s.includes('fog') || s.includes('nebel') || s.includes('mist') || s.includes('haze') || s.startsWith('50')) {
+    return { Icon: CloudFog, tone: 'text-slate-400 dark:text-slate-300' };
+  }
+  if (
+    s.includes('partly') ||
+    s.includes('heiter') ||
+    s.includes('leicht bew') ||
+    s.includes('wolkig') ||
+    s.includes('mostly_sunny') ||
+    s.startsWith('02')
+  ) {
+    return { Icon: CloudSun, tone: 'text-amber-500 dark:text-amber-400' };
+  }
+  if (s.includes('sun') || s.includes('clear') || s.includes('sonnig') || s.includes('klar') || s.startsWith('01')) {
+    return { Icon: Sun, tone: 'text-amber-500 dark:text-amber-400' };
+  }
+  if (
+    s.includes('cloud') ||
+    s.includes('bewölkt') ||
+    s.includes('bewoelkt') ||
+    s.includes('bedeckt') ||
+    s.includes('overcast') ||
+    s.startsWith('03') ||
+    s.startsWith('04')
+  ) {
+    return { Icon: Cloud, tone: 'text-slate-500 dark:text-slate-300' };
+  }
+  return { Icon: CloudSun, tone: 'text-sky-500 dark:text-sky-400' };
+}
+
+interface ForecastEntry {
+  day: string;
+  high: number;
+  low: number;
+  condition: string;
+  iconRaw: string | number;
+  pop?: number;
+}
+
+function toFiniteNumber(val: unknown): number | undefined {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const match = val.replace(',', '.').match(/-?\d+(\.\d+)?/);
+    if (match) {
+      const parsed = Number(match[0]);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return undefined;
+}
+
+function WeatherDisplayWidget({
+  widget,
+  device,
+  accent,
+}: {
+  widget: DashboardWidget;
+  device?: FhemDevice;
+  accent: (typeof ACCENT_MAP)[WidgetAccent];
+}) {
+  const [selectedDayIdx, setSelectedDayIdx] = useState<number | null>(null);
+  const readings = device?.readings || {};
+  const cfg = widget.weatherConfig || {};
+  const showMetrics = cfg.showMetrics !== false;
+  const showForecast = cfg.showForecast !== false;
+  const forecastDayCount = cfg.forecastDays === 3 ? 3 : 4;
+
+  const rawTemp =
+    readings[widget.reading] ??
+    readings.temp_c ??
+    readings.temperature ??
+    readings.temp;
+  const tempNum = toFiniteNumber(rawTemp);
+  const tempDisplay = tempNum !== undefined ? tempNum.toFixed(1) : '17.2';
+
+  const feelsLikeNum = toFiniteNumber(
+    readings.feelsLike ?? readings.feels_like ?? readings.wind_chill
+  );
+  const conditionText = String(
+    readings.condition ??
+      readings.weather_description ??
+      readings.fc1_condition ??
+      (typeof readings.state === 'string' && !readings.state.startsWith('T:')
+        ? readings.state
+        : 'Leicht bewölkt')
+  );
+  const iconSource =
+    readings.icon ?? readings.weather_icon ?? readings.fc1_icon ?? conditionText;
+  const currentVisual = resolveWeatherIcon(iconSource);
+
+  const humidityNum = toFiniteNumber(
+    (widget.secondaryReading ? readings[widget.secondaryReading] : undefined) ??
+      readings.humidity
+  );
+  const pressureNum = toFiniteNumber(readings.pressure);
+  const windSpeedNum = toFiniteNumber(readings.wind_speed ?? readings.wind);
+  const rawWindDir = readings.wind_direction ?? readings.windDir ?? readings.wind_deg;
+  const windDirLabel =
+    typeof rawWindDir === 'number'
+      ? degreesToCompass(rawWindDir)
+      : typeof rawWindDir === 'string' && rawWindDir.trim()
+      ? /^\d+$/.test(rawWindDir.trim())
+        ? degreesToCompass(Number(rawWindDir.trim()))
+        : rawWindDir.trim()
+      : '';
+  const cloudCoverNum = toFiniteNumber(readings.cloudCover ?? readings.clouds);
+
+  // Build forecast from FHEM Weather / OpenWeatherMap (fc1..fc4) or PROPLANTA (fc0..fc3)
+  const hasWeatherForecast = 'fc1_high_c' in readings || 'fc1_low_c' in readings;
+  const hasProplantaForecast = 'fc0_tempMax' in readings || 'fc1_tempMax' in readings;
+
+  const defaultDayLabels = ['Heute', 'Morgen', 'So', 'Mo'];
+  const fallbackTemps = [
+    { high: Math.round((tempNum ?? 17) + 2), low: Math.round((tempNum ?? 17) - 7), icon: 'partly_cloudy', cond: 'Leicht bewölkt', pop: 15 },
+    { high: Math.round((tempNum ?? 17) - 1), low: Math.round((tempNum ?? 17) - 8), icon: 'rain', cond: 'Leichter Regen', pop: 65 },
+    { high: Math.round((tempNum ?? 17) + 4), low: Math.round((tempNum ?? 17) - 6), icon: 'sunny', cond: 'Sonnig', pop: 5 },
+    { high: Math.round((tempNum ?? 17) + 1), low: Math.round((tempNum ?? 17) - 7), icon: 'cloudy', cond: 'Bewölkt', pop: 25 },
+  ];
+
+  const forecast: ForecastEntry[] = Array.from({ length: forecastDayCount }, (_, i) => {
+    const fb = fallbackTemps[i] || fallbackTemps[0];
+    if (hasWeatherForecast) {
+      const idx = i + 1;
+      return {
+        day: String(readings[`fc${idx}_day_of_week`] ?? defaultDayLabels[i]),
+        high: Math.round(toFiniteNumber(readings[`fc${idx}_high_c`]) ?? fb.high),
+        low: Math.round(toFiniteNumber(readings[`fc${idx}_low_c`]) ?? fb.low),
+        condition: String(readings[`fc${idx}_condition`] ?? fb.cond),
+        iconRaw: String(readings[`fc${idx}_icon`] ?? readings[`fc${idx}_condition`] ?? fb.icon),
+        pop: toFiniteNumber(readings[`fc${idx}_pop`]),
+      };
+    }
+    if (hasProplantaForecast) {
+      return {
+        day: defaultDayLabels[i],
+        high: Math.round(toFiniteNumber(readings[`fc${i}_tempMax`]) ?? fb.high),
+        low: Math.round(toFiniteNumber(readings[`fc${i}_tempMin`]) ?? fb.low),
+        condition: String(readings[`fc${i}_weatherDay`] ?? fb.cond),
+        iconRaw: String(readings[`fc${i}_weatherDayIcon`] ?? readings[`fc${i}_weatherDay`] ?? fb.icon),
+        pop: toFiniteNumber(readings[`fc${i}_chOfRainDay`]),
+      };
+    }
+    return {
+      day: defaultDayLabels[i],
+      high: fb.high,
+      low: fb.low,
+      condition: fb.cond,
+      iconRaw: fb.icon,
+      pop: fb.pop,
+    };
+  });
+
+  const minForecastTemp = Math.min(...forecast.map((f) => f.low));
+  const maxForecastTemp = Math.max(...forecast.map((f) => f.high));
+  const tempSpan = Math.max(1, maxForecastTemp - minForecastTemp);
+
+  const inspectedDay =
+    selectedDayIdx !== null && forecast[selectedDayIdx] ? forecast[selectedDayIdx] : null;
+  const isCompactRow = widget.rowSpan < 2;
+  const isNarrow = widget.colSpan < 3;
+  const moduleLabel =
+    device?.fhemType ||
+    (cfg.modulePreset === 'openweathermap'
+      ? 'OpenWeatherMap'
+      : cfg.modulePreset === 'proplanta'
+      ? 'PROPLANTA'
+      : 'FHEM Weather');
+
+  // Compact 1-row horizontal weather bar
+  if (isCompactRow) {
+    return (
+      <div className={`h-full w-full p-4 flex items-center justify-between gap-4 overflow-hidden rounded-[inherit] ${accent.glowBg}`}>
+        <div className="flex items-center gap-3 min-w-0">
+          <div className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${accent.activeIconBg}`}>
+            <currentVisual.Icon className={`w-6 h-6 ${currentVisual.tone}`} />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+              {widget.title}
+            </div>
+            <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+              {conditionText}
+              {!device && ' · Kein Gerät verknüpft'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-4 shrink-0">
+          {showMetrics && !isNarrow && (
+            <div className="hidden sm:flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+              <span>{humidityNum ?? 54}% rF</span>
+              <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+              <span>{windDirLabel ? `${windDirLabel} ` : ''}{windSpeedNum ?? 16} km/h</span>
+              {pressureNum !== undefined && (
+                <>
+                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+                  <span>{pressureNum} hPa</span>
+                </>
+              )}
+            </div>
+          )}
+          <div className="text-right">
+            <div className="font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-white leading-none">
+              {tempDisplay}{widget.unit || '°C'}
+            </div>
+            {feelsLikeNum !== undefined && (
+              <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-1">
+                Gefühlt {feelsLikeNum.toFixed(1)}°
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`h-full w-full p-4 flex flex-col justify-between overflow-hidden rounded-[inherit] ${accent.glowBg}`}>
+      {/* Header + Current Condition Hero */}
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+              {widget.title}
+            </h3>
+          </div>
+          <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+            {inspectedDay ? (
+              <span className={accent.accentText}>
+                {inspectedDay.day}: {inspectedDay.condition}
+                {inspectedDay.pop !== undefined ? ` · ${inspectedDay.pop}% Regen` : ''}
+              </span>
+            ) : (
+              <>
+                <span>{conditionText}</span>
+                <span aria-hidden="true" className="mx-1.5 text-slate-300 dark:text-slate-600">·</span>
+                <span>{device ? widget.subtitle || moduleLabel : 'Kein Wetter-Modul verknüpft'}</span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${accent.activeIconBg}`}>
+            <currentVisual.Icon className={`w-5 h-5 ${currentVisual.tone}`} />
+          </div>
+          <div className="text-right">
+            <div className="font-mono text-3xl font-semibold tabular-nums tracking-tight text-slate-900 dark:text-white leading-none">
+              {tempDisplay}
+              <span className="text-base font-medium text-slate-500 dark:text-slate-400 ml-0.5">
+                {widget.unit || '°C'}
+              </span>
+            </div>
+            {feelsLikeNum !== undefined && (
+              <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 mt-1">
+                Gefühlt {feelsLikeNum.toFixed(1)}°C
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Telemetry Strip (Humidity, Wind, Pressure, Cloud Cover) */}
+      {showMetrics && (
+        <div
+          className={`grid ${
+            isNarrow ? 'grid-cols-3' : 'grid-cols-4'
+          } gap-2 py-2.5 my-1 border-y border-slate-200/70 dark:border-slate-800/80`}
+        >
+          <div className="min-w-0">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate">
+              <Droplets className="w-3 h-3 text-sky-500 shrink-0" />
+              <span className="truncate">Feuchte</span>
+            </div>
+            <div className="font-mono text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100 mt-0.5">
+              {humidityNum !== undefined ? `${humidityNum}%` : '–'}
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate">
+              <Wind className="w-3 h-3 text-slate-400 shrink-0" />
+              <span className="truncate">Wind</span>
+            </div>
+            <div className="font-mono text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100 mt-0.5 truncate">
+              {windSpeedNum !== undefined
+                ? `${windDirLabel ? `${windDirLabel} ` : ''}${windSpeedNum} km/h`
+                : '–'}
+            </div>
+          </div>
+
+          <div className="min-w-0">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate">
+              <Gauge className="w-3 h-3 text-slate-400 shrink-0" />
+              <span className="truncate">Druck</span>
+            </div>
+            <div className="font-mono text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100 mt-0.5 truncate">
+              {pressureNum !== undefined ? `${pressureNum} hPa` : '–'}
+            </div>
+          </div>
+
+          {!isNarrow && (
+            <div className="min-w-0">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate">
+                <Cloud className="w-3 h-3 text-slate-400 shrink-0" />
+                <span className="truncate">Wolken</span>
+              </div>
+              <div className="font-mono text-xs font-semibold tabular-nums text-slate-800 dark:text-slate-100 mt-0.5">
+                {cloudCoverNum !== undefined ? `${cloudCoverNum}%` : '–'}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Multi-Day Forecast Strip with Interactive Inspection & Temperature Range Bars */}
+      {showForecast && (
+        <div
+          className={`grid gap-2 ${
+            isNarrow
+              ? 'grid-cols-3'
+              : forecast.length === 4
+              ? 'grid-cols-4'
+              : 'grid-cols-3'
+          }`}
+          onMouseDown={stopProp}
+        >
+          {(isNarrow ? forecast.slice(0, 3) : forecast).map((f, idx) => {
+            const visual = resolveWeatherIcon(f.iconRaw);
+            const isActiveDay = selectedDayIdx === idx;
+            const leftPct = ((f.low - minForecastTemp) / tempSpan) * 100;
+            const widthPct = Math.max(18, ((f.high - f.low) / tempSpan) * 100);
+
+            return (
+              <button
+                key={`${f.day}-${idx}`}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedDayIdx((prev) => (prev === idx ? null : idx));
+                }}
+                title={`${f.day}: ${f.condition} (${f.low}°–${f.high}°C)`}
+                className={`flex flex-col items-center text-center px-1.5 py-1.5 rounded-xl transition-colors cursor-pointer ${
+                  isActiveDay
+                    ? 'bg-sky-500/12 dark:bg-sky-400/12'
+                    : 'hover:bg-slate-100/80 dark:hover:bg-slate-800/60'
+                }`}
+              >
+                <div className="flex items-center justify-center gap-1 w-full">
+                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate">
+                    {f.day}
+                  </span>
+                  {f.pop !== undefined && f.pop >= 20 && (
+                    <span className="font-mono text-[10px] tabular-nums text-sky-600 dark:text-sky-400 inline-flex items-center gap-0.5 shrink-0">
+                      <Umbrella className="w-2.5 h-2.5" />
+                      {f.pop}%
+                    </span>
+                  )}
+                </div>
+
+                <visual.Icon className={`w-4 h-4 my-1 ${visual.tone}`} />
+
+                <div className="font-mono text-[11px] tabular-nums text-slate-800 dark:text-slate-100">
+                  {f.high}° <span className="text-slate-400 dark:text-slate-500">{f.low}°</span>
+                </div>
+
+                <div className="w-full h-1 rounded-full bg-slate-200/80 dark:bg-slate-800 mt-1.5 relative overflow-hidden">
+                  <div
+                    className="absolute top-0 bottom-0 rounded-full bg-gradient-to-r from-sky-400 to-amber-400"
+                    style={{
+                      left: `${Math.min(82, Math.max(0, leftPct))}%`,
+                      width: `${Math.min(100 - Math.max(0, leftPct), widthPct)}%`,
+                    }}
+                  />
+                </div>
+              </button>
+            );
+          })}
         </div>
       )}
     </div>
