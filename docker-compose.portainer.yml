@@ -10,3 +10,9 @@ services:
       - PORT=${PORT:-3000}
       # Optional: nur für die integrierte Gemini-KI
       # - GEMINI_API_KEY=dein_api_key
+    networks:
+      - highfishNetwork
+
+networks:
+  highfishNetwork:
+    external: true
