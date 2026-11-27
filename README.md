@@ -70,10 +70,19 @@ docker run -d --name ftui-studio \
 
 👉 Danach: `http://<host>:3000`
 
-Mit integrierter Gemini-KI:
+Anderer Port (z. B. 8080) – `PORT` und Port-Mapping müssen übereinstimmen:
+
+```bash
+docker run -d --name ftui-studio \
+  -e PORT=8080 -p 8080:8080 \
+  ghcr.io/jbkunama1/hai.ftui_studio:latest
+```
+
+Mit integrierter Gemini-KI und eigenem Netzwerk:
 
 ```bash
 docker run -d --name ftui-studio -p 3000:3000 \
+  --network highfishNetwork \
   -e GEMINI_API_KEY=dein_api_key \
   ghcr.io/jbkunama1/hai.ftui_studio:latest
 ```
@@ -89,12 +98,23 @@ services:
     container_name: ftui-studio
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      - "${PORT:-3000}:${PORT:-3000}"
     environment:
       - NODE_ENV=production
-      - PORT=3000
+      - PORT=${PORT:-3000}
       # - GEMINI_API_KEY=dein_api_key
+    networks:
+      - highfishNetwork
+
+networks:
+  highfishNetwork:
+    external: true
 ```
+
+> [!IMPORTANT]
+> Das Netzwerk `highfishNetwork` ist als **extern** eingebunden und muss vor dem Deployment existieren – in Portainer unter *Networks* anlegen oder per `docker network create highfishNetwork`.
+
+> 💡 **Anderer Port?** In Portainer unter *Environment variables* `PORT` setzen (z. B. `PORT=8080`). Host- und Container-Port sind identisch; ohne Angabe gilt `3000`.
 
 > 💡 **Privates Package?** In Portainer unter *Registries* GHCR mit einem Personal Access Token (`read:packages`) hinterlegen.
 
@@ -102,7 +122,7 @@ services:
 
 | Variable | Standard | Beschreibung |
 |---|---|---|
-| `PORT` | `3000` | Port des Servers |
+| `PORT` | `3000` | Port von Server, Host-Mapping (Compose) und Healthcheck |
 | `NODE_ENV` | `production` (Image) | Betriebsmodus |
 | `GEMINI_API_KEY` | – | Optional, nur für die integrierte Gemini-KI |
 
@@ -123,17 +143,19 @@ services:
 
 - 🏠 **FHEM im LAN:** Server-URL direkt im Browser ansprechen oder FHEM per Reverse-Proxy (z. B. Cloudflare Tunnel) über HTTPS bereitstellen.
 - 🔑 **Zugangsdaten** gehören nicht in die URL; sie werden per Basic Auth weitergereicht.
-- 🛡️ Der Container läuft als **Nicht-Root-User** (`node`) und hat einen **Healthcheck**.
+- 🛡️ Der Container läuft als **Nicht-Root-User** (`node`) und hat einen **Healthcheck** (nutzt den konfigurierten `PORT`).
 
 ## 🛠️ Entwicklung
 
 ```bash
-npm install
+npm install --legacy-peer-deps
 cp .env.example .env   # GEMINI_API_KEY eintragen (optional)
 npm run dev            # http://localhost:3000
 npm run lint           # TypeScript-Check
 npm run build          # Produktions-Build (Vite)
 ```
+
+> 💡 Das Repo enthält nur eine `bun.lock`. `--legacy-peer-deps` verhindert Peer-Konflikte (z. B. `vite` ↔ `esbuild`); der Docker-Build setzt das Flag bereits.
 
 Lokaler Docker-Build:
 
@@ -183,8 +205,8 @@ git tag v1.0.0 && git push origin v1.0.0
 ├── .github/workflows/docker-ghcr.yml   # CI: Build & Push nach GHCR
 ├── src/                                # React-Frontend
 ├── server.ts                           # Express-Server + Proxys
-├── Dockerfile                          # Multi-Stage, Non-Root
-├── docker-compose.portainer.yml        # Portainer-Stack
+├── Dockerfile                          # Multi-Stage, Non-Root, PORT-Healthcheck
+├── docker-compose.portainer.yml        # Portainer-Stack (highfishNetwork)
 └── .env.example
 ```
 
