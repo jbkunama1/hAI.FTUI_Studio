@@ -1,19 +1,65 @@
-# FTUI Studio
+<div align="center">
 
-[![Build & Push Docker Image to GHCR](https://github.com/jbkunama1/hAI.FTUI_Studio/actions/workflows/docker-ghcr.yml/badge.svg)](https://github.com/jbkunama1/hAI.FTUI_Studio/actions/workflows/docker-ghcr.yml)
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0ea5e9,100:8b5cf6&height=200&section=header&text=FTUI%20Studio&fontSize=64&fontColor=ffffff&animation=fadeIn&desc=Drag-and-Drop%20Dashboard-Builder%20f%C3%BCr%20FHEM%20FTUI3&descSize=18&descAlignY=72" alt="FTUI Studio Banner" width="100%" />
 
-Visueller Drag-and-Drop-Dashboard-Builder für **FHEM FTUI3** mit Home-Assistant-Look, Live-Gerätesimulation, `jsonlist2`-Import und FTUI3-HTML-Export.
+[![Build & Push to GHCR](https://img.shields.io/github/actions/workflow/status/jbkunama1/hAI.FTUI_Studio/docker-ghcr.yml?branch=main&logo=githubactions&logoColor=white&label=GHCR%20Build&style=for-the-badge)](https://github.com/jbkunama1/hAI.FTUI_Studio/actions/workflows/docker-ghcr.yml)
+[![GHCR](https://img.shields.io/badge/GHCR-ghcr.io-2496ED?logo=github&logoColor=white&style=for-the-badge)](https://github.com/jbkunama1/hAI.FTUI_Studio/pkgs/container/hai.ftui_studio)
+[![Docker](https://img.shields.io/badge/Docker-ready-2496ED?logo=docker&logoColor=white&style=for-the-badge)](#-schnellstart-mit-docker)
+[![Arch](https://img.shields.io/badge/amd64%20%7C%20arm64-multi--arch-FF6F00?logo=raspberrypi&logoColor=white&style=for-the-badge)](#-cicd-ghcr-workflow)
 
-## Features
+![Node](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white&style=flat-square)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black&style=flat-square)
+![Vite](https://img.shields.io/badge/Vite-646CFF?logo=vite&logoColor=white&style=flat-square)
+![Tailwind](https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?logo=tailwindcss&logoColor=white&style=flat-square)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white&style=flat-square)
+![Express](https://img.shields.io/badge/Express-000000?logo=express&logoColor=white&style=flat-square)
+![Gemini](https://img.shields.io/badge/Gemini-8E75B2?logo=googlegemini&logoColor=white&style=flat-square)
+![FHEM](https://img.shields.io/badge/FHEM-FTUI3-E6522C?style=flat-square)
+![Portainer](https://img.shields.io/badge/Portainer-ready-13BEF9?logo=portainer&logoColor=white&style=flat-square)
 
-- Drag-and-Drop-Editor für FTUI3-Dashboards (React 19, Vite, Tailwind CSS 4)
-- Import der FHEM-Geräte per `jsonlist2` (Live-Sync über Server-Proxy)
-- Live-Gerätesimulation und `set`-Befehle an FHEM
-- Export als FTUI3-HTML
-- KI-Seitengenerator: integriertes Gemini oder eigener OpenAI-kompatibler Anbieter (`/chat/completions`)
-- Multi-Arch-Image (`linux/amd64`, `linux/arm64`) – läuft auch auf Raspberry Pi
+![Last Commit](https://img.shields.io/github/last-commit/jbkunama1/hAI.FTUI_Studio?logo=git&logoColor=white&style=flat-square&color=success)
+![Stars](https://img.shields.io/github/stars/jbkunama1/hAI.FTUI_Studio?style=flat-square&logo=github&color=yellow)
+![Issues](https://img.shields.io/github/issues/jbkunama1/hAI.FTUI_Studio?style=flat-square&color=orange)
+![Repo Size](https://img.shields.io/github/repo-size/jbkunama1/hAI.FTUI_Studio?style=flat-square&color=blueviolet)
 
-## Schnellstart mit Docker
+**Visueller Drag-and-Drop-Builder für FHEM FTUI3 – mit Home-Assistant-Look, Live-Gerätesimulation, `jsonlist2`-Import und FTUI3-HTML-Export.**
+
+[🚀 Schnellstart](#-schnellstart-mit-docker) · [🐳 Portainer](#-portainer-stack) · [⚙️ Konfiguration](#️-konfiguration) · [🔒 Sicherheit](#-sicherheitshinweise) · [🔄 CI/CD](#-cicd-ghcr-workflow)
+
+</div>
+
+---
+
+## ✨ Features
+
+| | Feature | Beschreibung |
+|---|---|---|
+| 🧱 | **Drag-and-Drop-Editor** | FTUI3-Dashboards visuell bauen (React 19, Vite, Tailwind CSS 4) |
+| 📥 | **jsonlist2-Import** | FHEM-Geräte live per Server-Proxy synchronisieren |
+| 🎮 | **Live-Simulation** | Geräte testen und `set`-Befehle direkt an FHEM senden |
+| 📤 | **FTUI3-Export** | Fertiges Dashboard als HTML exportieren |
+| 🤖 | **KI-Seitengenerator** | Integriertes Gemini oder eigener OpenAI-kompatibler Anbieter |
+| 🥧 | **Multi-Arch** | `linux/amd64` + `linux/arm64` – läuft auch auf dem Raspberry Pi |
+
+## 🧩 Architektur
+
+```mermaid
+flowchart LR
+    B["🌐 Browser<br/>React 19 + Vite"] -->|"/api/*"| S["🟢 Express-Server<br/>Node 22"]
+    S -->|"jsonlist2 / set<br/>(HTTPS)"| F["🏠 FHEM<br/>FTUI3"]
+    S -->|"generate-page"| G["✨ Gemini API"]
+    S -->|"custom-proxy<br/>/chat/completions"| O["🧠 OpenAI-kompatibler<br/>Anbieter"]
+    B -.->|"Export"| H["📄 FTUI3-HTML"]
+
+    style B fill:#61DAFB,stroke:#0ea5e9,color:#000
+    style S fill:#339933,stroke:#166534,color:#fff
+    style F fill:#E6522C,stroke:#9a3412,color:#fff
+    style G fill:#8E75B2,stroke:#5b21b6,color:#fff
+    style O fill:#f59e0b,stroke:#b45309,color:#000
+    style H fill:#3b82f6,stroke:#1d4ed8,color:#fff
+```
+
+## 🚀 Schnellstart mit Docker
 
 ```bash
 docker run -d --name ftui-studio \
@@ -22,7 +68,7 @@ docker run -d --name ftui-studio \
   ghcr.io/jbkunama1/hai.ftui_studio:latest
 ```
 
-Danach: `http://<host>:3000`
+👉 Danach: `http://<host>:3000`
 
 Mit integrierter Gemini-KI:
 
@@ -32,7 +78,7 @@ docker run -d --name ftui-studio -p 3000:3000 \
   ghcr.io/jbkunama1/hai.ftui_studio:latest
 ```
 
-## Portainer-Stack
+## 🐳 Portainer-Stack
 
 `docker-compose.portainer.yml` als Stack einfügen:
 
@@ -50,9 +96,9 @@ services:
       # - GEMINI_API_KEY=dein_api_key
 ```
 
-Ist das Package privat, in Portainer unter *Registries* GHCR mit einem Personal Access Token (`read:packages`) hinterlegen.
+> 💡 **Privates Package?** In Portainer unter *Registries* GHCR mit einem Personal Access Token (`read:packages`) hinterlegen.
 
-## Konfiguration
+## ⚙️ Konfiguration
 
 | Variable | Standard | Beschreibung |
 |---|---|---|
@@ -60,24 +106,26 @@ Ist das Package privat, in Portainer unter *Registries* GHCR mit einem Personal 
 | `NODE_ENV` | `production` (Image) | Betriebsmodus |
 | `GEMINI_API_KEY` | – | Optional, nur für die integrierte Gemini-KI |
 
-## API-Endpunkte
+## 🔌 API-Endpunkte
 
-| Endpunkt | Zweck |
-|---|---|
-| `GET /api/health` | Healthcheck (`{"status":"ok"}`) |
-| `POST /api/ai/generate-page` | Seitengenerierung via Gemini |
-| `POST /api/ai/custom-proxy` | Proxy zu eigenem OpenAI-kompatiblem Anbieter |
-| `POST /api/fhem/sync` | FHEM `jsonlist2` abrufen |
-| `POST /api/fhem/command` | FHEM-`set`-Befehl senden |
+| Methode | Endpunkt | Zweck |
+|---|---|---|
+| ![GET](https://img.shields.io/badge/GET-22c55e?style=flat-square) | `/api/health` | Healthcheck (`{"status":"ok"}`) |
+| ![POST](https://img.shields.io/badge/POST-3b82f6?style=flat-square) | `/api/ai/generate-page` | Seitengenerierung via Gemini |
+| ![POST](https://img.shields.io/badge/POST-3b82f6?style=flat-square) | `/api/ai/custom-proxy` | Proxy zu eigenem OpenAI-kompatiblem Anbieter |
+| ![POST](https://img.shields.io/badge/POST-3b82f6?style=flat-square) | `/api/fhem/sync` | FHEM `jsonlist2` abrufen |
+| ![POST](https://img.shields.io/badge/POST-3b82f6?style=flat-square) | `/api/fhem/command` | FHEM-`set`-Befehl senden |
 
-## Sicherheitshinweise
+## 🔒 Sicherheitshinweise
 
-- Die Proxys akzeptieren nur **öffentliche HTTPS-Ziele**. `localhost`, `.local`, `.internal` und private/Link-Local-IPs werden blockiert (SSRF-Schutz).
-- Für FHEM im LAN: Server-URL direkt im Browser ansprechen oder FHEM per Reverse-Proxy (z. B. Cloudflare Tunnel) über HTTPS bereitstellen.
-- Zugangsdaten gehören nicht in die URL; sie werden per Basic Auth weitergereicht.
-- Der Container läuft als Nicht-Root-User (`node`) und hat einen Healthcheck.
+> [!WARNING]
+> Die Proxys akzeptieren nur **öffentliche HTTPS-Ziele**. `localhost`, `.local`, `.internal` sowie private und Link-Local-IPs werden blockiert (SSRF-Schutz).
 
-## Entwicklung
+- 🏠 **FHEM im LAN:** Server-URL direkt im Browser ansprechen oder FHEM per Reverse-Proxy (z. B. Cloudflare Tunnel) über HTTPS bereitstellen.
+- 🔑 **Zugangsdaten** gehören nicht in die URL; sie werden per Basic Auth weitergereicht.
+- 🛡️ Der Container läuft als **Nicht-Root-User** (`node`) und hat einen **Healthcheck**.
+
+## 🛠️ Entwicklung
 
 ```bash
 npm install
@@ -87,25 +135,40 @@ npm run lint           # TypeScript-Check
 npm run build          # Produktions-Build (Vite)
 ```
 
-## Docker-Build lokal
+Lokaler Docker-Build:
 
 ```bash
 docker build -t ftui-studio .
 docker run --rm -p 3000:3000 ftui-studio
 ```
 
-## CI/CD: GHCR-Workflow
+## 🔄 CI/CD: GHCR-Workflow
 
-Der Workflow `.github/workflows/docker-ghcr.yml` baut das Image multi-arch und pusht es nach `ghcr.io/jbkunama1/hai.ftui_studio`.
+```mermaid
+flowchart LR
+    A["📝 Push / PR / Tag"] --> B["📦 Checkout"]
+    B --> C["🧰 QEMU + Buildx"]
+    C --> D{"Pull Request?"}
+    D -- "Ja" --> E["🔨 Nur Build"]
+    D -- "Nein" --> F["🔐 GHCR-Login"]
+    F --> G["🚀 Build & Push<br/>amd64 + arm64"]
+
+    style A fill:#8b5cf6,color:#fff
+    style E fill:#f59e0b,color:#000
+    style G fill:#22c55e,color:#000
+```
+
+Der Workflow `.github/workflows/docker-ghcr.yml` pusht nach `ghcr.io/jbkunama1/hai.ftui_studio`.
 
 | Auslöser | Verhalten | Tags |
 |---|---|---|
-| Push auf `main` | Build + Push | `main`, `latest`, `sha-<hash>` |
-| Tag `vX.Y.Z` | Build + Push | `X.Y.Z`, `X.Y`, `sha-<hash>` |
-| Pull Request | nur Build (kein Push) | `pr-<nr>` |
-| Manuell | Build + Push | wie Branch |
+| 🟢 Push auf `main` | Build + Push | `main`, `latest`, `sha-<hash>` |
+| 🏷️ Tag `vX.Y.Z` | Build + Push | `X.Y.Z`, `X.Y`, `sha-<hash>` |
+| 🔀 Pull Request | nur Build (kein Push) | `pr-<nr>` |
+| 🖐️ Manuell | Build + Push | wie Branch |
 
-Voraussetzung: *Settings → Actions → General → Workflow permissions* auf **Read and write**. Beim ersten Push das Package unter *Packages → Package settings* mit dem Repo verknüpfen und ggf. auf *Public* stellen.
+> [!IMPORTANT]
+> Unter *Settings → Actions → General → Workflow permissions* **Read and write** aktivieren. Beim ersten Push das Package unter *Packages → Package settings* mit dem Repo verknüpfen und ggf. auf *Public* stellen.
 
 Release erstellen:
 
@@ -113,7 +176,7 @@ Release erstellen:
 git tag v1.0.0 && git push origin v1.0.0
 ```
 
-## Projektstruktur
+## 📁 Projektstruktur
 
 ```
 .
@@ -124,3 +187,9 @@ git tag v1.0.0 && git push origin v1.0.0
 ├── docker-compose.portainer.yml        # Portainer-Stack
 └── .env.example
 ```
+
+<div align="center">
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:8b5cf6,100:0ea5e9&height=100&section=footer" alt="Footer" width="100%" />
+
+</div>
