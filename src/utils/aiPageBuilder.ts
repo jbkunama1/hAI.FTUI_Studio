@@ -1,0 +1,621 @@
+import { BACKGROUND_GALLERY_IMAGES, BACKGROUND_PATTERNS } from '../data/pageBackgrounds';
+import {
+  BackgroundPatternId,
+  DashboardPage,
+  DashboardWidget,
+  FhemDevice,
+  PageBackground,
+  WidgetAccent,
+  WidgetIconName,
+  WidgetType,
+} from '../types/ftui';
+
+export type AiProviderMode = 'builtin' | 'custom';
+
+export interface CustomAiProviderConfig {
+  presetId: string;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  useServerProxy: boolean;
+}
+
+export interface CustomProviderPreset {
+  id: string;
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+  requiresKey: boolean;
+}
+
+export const CUSTOM_AI_PRESETS: CustomProviderPreset[] = [
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    requiresKey: true,
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openai/gpt-4o-mini',
+    requiresKey: true,
+  },
+  {
+    id: 'groq',
+    label: 'Groq',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    defaultModel: 'llama-3.3-70b-versatile',
+    requiresKey: true,
+  },
+  {
+    id: 'mistral',
+    label: 'Mistral',
+    baseUrl: 'https://api.mistral.ai/v1',
+    defaultModel: 'mistral-small-latest',
+    requiresKey: true,
+  },
+  {
+    id: 'ollama',
+    label: 'Ollama / Lokal',
+    baseUrl: 'http://localhost:11434/v1',
+    defaultModel: 'llama3.2',
+    requiresKey: false,
+  },
+  {
+    id: 'custom',
+    label: 'Benutzerdefiniert',
+    baseUrl: '',
+    defaultModel: '',
+    requiresKey: true,
+  },
+];
+
+const VALID_WIDGET_TYPES: WidgetType[] = [
+  'light',
+  'switch',
+  'thermostat',
+  'shutter',
+  'sensor',
+  'energy',
+  'contact',
+  'weather',
+  'clock',
+  'media',
+  'chart',
+  'scene',
+];
+
+const VALID_ACCENTS: WidgetAccent[] = ['amber', 'sky', 'emerald', 'rose', 'indigo', 'slate'];
+
+const VALID_ICONS: WidgetIconName[] = [
+  'lightbulb',
+  'lamp',
+  'power',
+  'plug',
+  'thermometer',
+  'flame',
+  'droplets',
+  'blinds',
+  'zap',
+  'door',
+  'shield',
+  'cloud',
+  'clock',
+  'music',
+  'activity',
+  'home',
+  'tv',
+  'fan',
+  'play',
+  'moon',
+];
+
+const VALID_PATTERNS: BackgroundPatternId[] = ['dots', 'grid', 'diagonal', 'aurora', 'blueprint'];
+
+export function buildAiSystemPrompt(devices: FhemDevice[], currentPage?: DashboardPage): string {
+  const deviceInventory = devices.map((d) => ({
+    name: d.name,
+    alias: d.alias,
+    room: d.room,
+    fhemType: d.fhemType,
+    category: d.category,
+    readings: Object.keys(d.readings),
+    setList: d.setList,
+    hasHistory: Boolean(d.history && d.history.length > 0),
+  }));
+
+  const galleryInfo = BACKGROUND_GALLERY_IMAGES.map((g) => ({
+    id: g.id,
+    label: g.label,
+    url: g.url,
+  }));
+
+  const patternInfo = BACKGROUND_PATTERNS.map((p) => p.id);
+
+  const currentPageContext = currentPage
+    ? `\nAktuelle Seite zum Bearbeiten/Referenzieren: "${currentPage.name}" (${currentPage.columns} Spalten, ${currentPage.widgets.length} Kacheln).`
+    : '';
+
+  return `Du bist ein Experte für FHEM FTUI3 und modernes Home-Assistant-Dashboard-Design.
+Deine Aufgabe ist es, aus den VORHANDENEN FHEM-Geräten des Nutzers eine fertige, optisch ausgewogene Dashboard-Seite als reines JSON-Objekt zu erstellen.
+
+REGELN (STRIKT EINHALTEN):
+1. Verwende AUSSCHLIESSLICH FHEM-Gerätenamen ("deviceName") aus der untenstehenden Geräteliste! Erfinde NIEMALS neue Gerätenamen. (Ausnahme: Widget-Typ "clock" braucht keinen deviceName, setze dort "").
+2. Verwende nur gültige Readings des jeweiligen Geräts.
+3. Plane das 6-Spalten-Raster (columns: 6) so, dass sich KEINE Kacheln überlappen und die Zeilen harmonisch gefüllt sind (z.B. 2+2+2 = 6 oder 3+3 = 6 oder 2+2+1+1 = 6).
+4. Antworte AUSSCHLIESSLICH mit gültigem JSON ohne Markdown-Erklärung davor oder danach.
+5. Schreibe "summary" und Kacheltitel auf natürlichem Deutsch.
+
+VERFÜGBARE WIDGET-TYPEN & EMPFOHLENE GRÖSSEN:
+- "light": Licht/Dimmer (colSpan: 2, rowSpan: 1; reading: "state", secondaryReading: "pct")
+- "switch": Kompakter Schalter (colSpan: 1, rowSpan: 1; reading: "state")
+- "thermostat": Heizung mit Drehregler (colSpan: 2, rowSpan: 2; reading: "measured-temp", secondaryReading: "desired-temp", unit: "°C")
+- "shutter": Rollladen (colSpan: 2, rowSpan: 1; reading: "pct", unit: "%")
+- "energy": Strom/Steckdose (colSpan: 2, rowSpan: 1; reading: "power", secondaryReading: "energy_today", unit: "W")
+- "sensor": Messwert mit Sparkline (colSpan: 2, rowSpan: 1; z.B. reading: "temperature" oder "power")
+- "contact": Tür-/Fensterkontakt (colSpan: 1, rowSpan: 1; reading: "state")
+- "weather": Wetterkarte (colSpan: 2, rowSpan: 2; reading: "temperature", unit: "°C")
+- "media": Sonos/Medienplayer (colSpan: 2, rowSpan: 1; reading: "state", secondaryReading: "Volume")
+- "chart": 24h-Verlaufsdiagramm (colSpan: 3, rowSpan: 2; ideal für Geräte mit hasHistory: true)
+- "clock": Digitale Uhr & Datum (colSpan: 2, rowSpan: 1; deviceName: "")
+- "scene": Szene/Aktion (colSpan: 1, rowSpan: 1; reading: "state")
+
+GÜLTIGE AKZENTFARBEN: ${VALID_ACCENTS.join(', ')}
+GÜLTIGE SYMBOLE: ${VALID_ICONS.join(', ')}
+GÜLTIGE HINTERGRUNDMUSTER: ${patternInfo.join(', ')}
+VERFÜGBARE GALERIE-HINTERGRUNDBILDER:
+${JSON.stringify(galleryInfo)}
+
+VORHANDENE FHEM-GERÄTE DES NUTZERS:
+${JSON.stringify(deviceInventory)}
+${currentPageContext}
+
+ERWARTETES JSON-SCHEMA:
+{
+  "summary": "Kurze deutsche Beschreibung, was erstellt wurde",
+  "pageName": "Name der Seite (z.B. Wohnzimmer)",
+  "columns": 6,
+  "background": {
+    "type": "none" | "pattern" | "image",
+    "patternId": "dots",
+    "imageUrl": "/src/assets/images/...",
+    "overlayOpacity": 45,
+    "blur": 0
+  },
+  "widgets": [
+    {
+      "type": "light",
+      "title": "Deckenleuchte",
+      "subtitle": "Wohnzimmer",
+      "deviceName": "WZ_Deckenlicht",
+      "reading": "state",
+      "secondaryReading": "pct",
+      "unit": "%",
+      "icon": "lightbulb",
+      "accent": "amber",
+      "col": 1,
+      "row": 1,
+      "colSpan": 2,
+      "rowSpan": 1
+    }
+  ]
+}`;
+}
+
+export interface GeneratedPageResult {
+  summary: string;
+  pageName: string;
+  columns: number;
+  background?: PageBackground;
+  widgets: DashboardWidget[];
+}
+
+export function extractJsonObject(rawText: string): Record<string, unknown> {
+  const trimmed = rawText.trim();
+  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fencedMatch ? fencedMatch[1].trim() : trimmed;
+
+  const firstBrace = candidate.indexOf('{');
+  const lastBrace = candidate.lastIndexOf('}');
+  if (firstBrace === -1 || lastBrace === -1 || lastBrace <= firstBrace) {
+    throw new Error('Die KI-Antwort enthielt kein gültiges JSON-Layout.');
+  }
+
+  return JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
+}
+
+/**
+ * Validates AI-generated widgets against real FHEM devices and resolves any grid collisions.
+ */
+export function normalizeAiPageResponse(
+  raw: Record<string, unknown>,
+  devices: FhemDevice[]
+): GeneratedPageResult {
+  const deviceMap = new Map(devices.map((d) => [d.name, d]));
+  const columnsRaw = Number(raw.columns);
+  const columns = [4, 6, 8].includes(columnsRaw) ? columnsRaw : 6;
+  const pageName =
+    typeof raw.pageName === 'string' && raw.pageName.trim()
+      ? raw.pageName.trim().slice(0, 40)
+      : 'KI-Dashboard';
+  const summary =
+    typeof raw.summary === 'string' && raw.summary.trim()
+      ? raw.summary.trim()
+      : `Seite „${pageName}“ wurde aus deinen FHEM-Geräten erstellt.`;
+
+  // Normalize background
+  let background: PageBackground | undefined;
+  if (raw.background && typeof raw.background === 'object') {
+    const bgObj = raw.background as Record<string, unknown>;
+    if (bgObj.type === 'pattern' && VALID_PATTERNS.includes(bgObj.patternId as BackgroundPatternId)) {
+      background = {
+        type: 'pattern',
+        patternId: bgObj.patternId as BackgroundPatternId,
+      };
+    } else if (bgObj.type === 'image' && typeof bgObj.imageUrl === 'string' && bgObj.imageUrl.trim()) {
+      const url = bgObj.imageUrl.trim();
+      const matchedGallery = BACKGROUND_GALLERY_IMAGES.find(
+        (g) => g.url === url || g.id === url
+      );
+      if (matchedGallery) {
+        background = {
+          type: 'image',
+          imageUrl: matchedGallery.url,
+          overlayOpacity: clampNum(bgObj.overlayOpacity, 0, 85, 45),
+          blur: clampNum(bgObj.blur, 0, 16, 0),
+        };
+      }
+    } else if (bgObj.type === 'none') {
+      background = { type: 'none' };
+    }
+  }
+
+  const rawWidgets = Array.isArray(raw.widgets) ? raw.widgets : [];
+  const occupied = new Set<string>();
+  const normalizedWidgets: DashboardWidget[] = [];
+
+  for (let i = 0; i < rawWidgets.length; i++) {
+    const item = rawWidgets[i] as Record<string, unknown>;
+    if (!item || typeof item !== 'object') continue;
+
+    const type: WidgetType = VALID_WIDGET_TYPES.includes(item.type as WidgetType)
+      ? (item.type as WidgetType)
+      : 'sensor';
+
+    let deviceName = typeof item.deviceName === 'string' ? item.deviceName.trim() : '';
+    let matchedDevice = deviceMap.get(deviceName);
+
+    // Fuzzy fallback by alias if AI used alias instead of FHEM define name
+    if (!matchedDevice && deviceName && type !== 'clock') {
+      const lower = deviceName.toLowerCase();
+      matchedDevice = devices.find(
+        (d) => d.name.toLowerCase() === lower || d.alias.toLowerCase() === lower
+      );
+      if (matchedDevice) deviceName = matchedDevice.name;
+    }
+
+    // Skip non-clock widgets whose device doesn't exist in user's inventory
+    if (type !== 'clock' && !matchedDevice) {
+      continue;
+    }
+
+    const deviceReadings = matchedDevice ? Object.keys(matchedDevice.readings) : [];
+    let reading = typeof item.reading === 'string' ? item.reading.trim() : '';
+    if (type !== 'clock' && matchedDevice && !deviceReadings.includes(reading)) {
+      reading =
+        type === 'thermostat' && deviceReadings.includes('measured-temp')
+          ? 'measured-temp'
+          : type === 'energy' && deviceReadings.includes('power')
+          ? 'power'
+          : type === 'shutter' && deviceReadings.includes('pct')
+          ? 'pct'
+          : deviceReadings[0] || 'state';
+    }
+
+    let secondaryReading =
+      typeof item.secondaryReading === 'string' && item.secondaryReading.trim()
+        ? item.secondaryReading.trim()
+        : undefined;
+    if (secondaryReading && matchedDevice && !deviceReadings.includes(secondaryReading)) {
+      secondaryReading = undefined;
+    }
+
+    const colSpan = clampNum(item.colSpan, 1, columns, type === 'chart' ? 3 : 2);
+    const rowSpan = clampNum(
+      item.rowSpan,
+      1,
+      4,
+      type === 'thermostat' || type === 'weather' || type === 'chart' ? 2 : 1
+    );
+
+    const desiredCol = clampNum(item.col, 1, Math.max(1, columns - colSpan + 1), 1);
+    const desiredRow = clampNum(item.row, 1, 30, 1);
+
+    const placement = placeWithoutCollision(occupied, columns, desiredCol, desiredRow, colSpan, rowSpan);
+
+    const icon: WidgetIconName = VALID_ICONS.includes(item.icon as WidgetIconName)
+      ? (item.icon as WidgetIconName)
+      : defaultIconForType(type);
+
+    const accent: WidgetAccent = VALID_ACCENTS.includes(item.accent as WidgetAccent)
+      ? (item.accent as WidgetAccent)
+      : defaultAccentForType(type);
+
+    normalizedWidgets.push({
+      id: `w_ai_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+      type,
+      title:
+        typeof item.title === 'string' && item.title.trim()
+          ? item.title.trim()
+          : matchedDevice?.alias || 'Kachel',
+      subtitle:
+        typeof item.subtitle === 'string' && item.subtitle.trim()
+          ? item.subtitle.trim()
+          : matchedDevice?.room,
+      deviceName: type === 'clock' ? '' : deviceName,
+      reading: type === 'clock' ? '' : reading,
+      secondaryReading,
+      setCommand:
+        typeof item.setCommand === 'string'
+          ? item.setCommand
+          : matchedDevice?.setList[0],
+      unit: typeof item.unit === 'string' ? item.unit : defaultUnitForReading(reading),
+      min: typeof item.min === 'number' ? item.min : type === 'thermostat' ? 14 : 0,
+      max: typeof item.max === 'number' ? item.max : type === 'thermostat' ? 28 : 100,
+      step: typeof item.step === 'number' ? item.step : type === 'thermostat' ? 0.5 : 5,
+      icon,
+      accent,
+      col: placement.col,
+      row: placement.row,
+      colSpan,
+      rowSpan,
+      sceneCommand:
+        type === 'scene'
+          ? typeof item.sceneCommand === 'string'
+            ? item.sceneCommand
+            : matchedDevice?.setList[0] || 'on'
+          : undefined,
+    });
+  }
+
+  if (normalizedWidgets.length === 0) {
+    throw new Error(
+      'Es konnten keine passenden Kacheln aus den vorhandenen FHEM-Geräten erzeugt werden. Formuliere deine Anfrage etwas konkreter.'
+    );
+  }
+
+  return {
+    summary,
+    pageName,
+    columns,
+    background,
+    widgets: normalizedWidgets,
+  };
+}
+
+function clampNum(value: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(value);
+  if (Number.isNaN(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
+function placeWithoutCollision(
+  occupied: Set<string>,
+  columns: number,
+  desiredCol: number,
+  desiredRow: number,
+  colSpan: number,
+  rowSpan: number
+): { col: number; row: number } {
+  const canPlace = (col: number, row: number) => {
+    for (let r = row; r < row + rowSpan; r++) {
+      for (let c = col; c < col + colSpan; c++) {
+        if (occupied.has(`${c}:${r}`)) return false;
+      }
+    }
+    return true;
+  };
+
+  const mark = (col: number, row: number) => {
+    for (let r = row; r < row + rowSpan; r++) {
+      for (let c = col; c < col + colSpan; c++) {
+        occupied.add(`${c}:${r}`);
+      }
+    }
+  };
+
+  if (canPlace(desiredCol, desiredRow)) {
+    mark(desiredCol, desiredRow);
+    return { col: desiredCol, row: desiredRow };
+  }
+
+  for (let row = 1; row <= 40; row++) {
+    for (let col = 1; col <= Math.max(1, columns - colSpan + 1); col++) {
+      if (canPlace(col, row)) {
+        mark(col, row);
+        return { col, row };
+      }
+    }
+  }
+
+  mark(1, 1);
+  return { col: 1, row: 1 };
+}
+
+function defaultIconForType(type: WidgetType): WidgetIconName {
+  switch (type) {
+    case 'light':
+      return 'lightbulb';
+    case 'switch':
+      return 'power';
+    case 'thermostat':
+      return 'thermometer';
+    case 'shutter':
+      return 'blinds';
+    case 'energy':
+      return 'zap';
+    case 'contact':
+      return 'door';
+    case 'weather':
+      return 'cloud';
+    case 'clock':
+      return 'clock';
+    case 'media':
+      return 'music';
+    case 'scene':
+      return 'play';
+    default:
+      return 'activity';
+  }
+}
+
+function defaultAccentForType(type: WidgetType): WidgetAccent {
+  switch (type) {
+    case 'light':
+    case 'thermostat':
+      return 'amber';
+    case 'energy':
+      return 'emerald';
+    case 'contact':
+      return 'rose';
+    case 'media':
+    case 'scene':
+      return 'indigo';
+    case 'clock':
+      return 'slate';
+    default:
+      return 'sky';
+  }
+}
+
+function defaultUnitForReading(reading: string): string {
+  if (reading.includes('temp')) return '°C';
+  if (reading === 'power') return 'W';
+  if (reading === 'pct' || reading === 'humidity' || reading === 'Volume') return '%';
+  if (reading.includes('energy')) return 'kWh';
+  return '';
+}
+
+export function buildChatCompletionsUrl(baseUrl: string): string {
+  const clean = baseUrl.trim().replace(/\/+$/, '');
+  if (clean.endsWith('/chat/completions')) return clean;
+  return `${clean}/chat/completions`;
+}
+
+export async function requestAiPageGeneration(params: {
+  prompt: string;
+  devices: FhemDevice[];
+  currentPage?: DashboardPage;
+  providerMode: AiProviderMode;
+  customConfig: CustomAiProviderConfig;
+}): Promise<GeneratedPageResult> {
+  const { prompt, devices, currentPage, providerMode, customConfig } = params;
+  const systemPrompt = buildAiSystemPrompt(devices, currentPage);
+
+  if (providerMode === 'builtin') {
+    const res = await fetch('/api/ai/generate-page', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt,
+        systemPrompt,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(
+        data?.error || `Server-Fehler (${res.status}) beim Aufruf der integrierten KI.`
+      );
+    }
+    const parsed = extractJsonObject(String(data.text || ''));
+    return normalizeAiPageResponse(parsed, devices);
+  }
+
+  // Custom OpenAI-compatible provider (BYOK)
+  const endpoint = buildChatCompletionsUrl(customConfig.baseUrl);
+  if (!customConfig.baseUrl.trim()) {
+    throw new Error('Bitte gib eine API Basis-URL für deinen KI-Anbieter ein.');
+  }
+  if (!customConfig.model.trim()) {
+    throw new Error('Bitte gib einen Modellnamen ein (z.B. gpt-4o-mini oder llama3.2).');
+  }
+
+  const requestBody = {
+    model: customConfig.model.trim(),
+    messages: [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: prompt },
+    ],
+    temperature: 0.2,
+  };
+
+  if (customConfig.useServerProxy) {
+    const res = await fetch('/api/ai/custom-proxy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpoint,
+        apiKey: customConfig.apiKey.trim(),
+        payload: requestBody,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || `Fehler vom KI-Anbieter (${res.status}).`);
+    }
+    const content = extractOpenAiContent(data);
+    return normalizeAiPageResponse(extractJsonObject(content), devices);
+  }
+
+  // Direct browser fetch (ideal for OpenAI, OpenRouter, Groq, Mistral, local Ollama)
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (customConfig.apiKey.trim()) {
+    headers['Authorization'] = `Bearer ${customConfig.apiKey.trim()}`;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(requestBody),
+    });
+  } catch {
+    throw new Error(
+      'Verbindung zum KI-Anbieter fehlgeschlagen (möglicherweise CORS-Blockade oder Endpunkt nicht erreichbar). Für öffentliche HTTPS-APIs kannst du unten „Über Server-Proxy“ aktivieren.'
+    );
+  }
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const upstreamMsg =
+      (data as { error?: { message?: string } | string })?.error &&
+      typeof (data as { error?: { message?: string } | string }).error === 'object'
+        ? ((data as { error: { message?: string } }).error.message ?? '')
+        : typeof (data as { error?: string }).error === 'string'
+        ? (data as { error: string }).error
+        : '';
+    throw new Error(upstreamMsg || `KI-Anbieter meldete HTTP ${res.status}.`);
+  }
+
+  const content = extractOpenAiContent(data);
+  return normalizeAiPageResponse(extractJsonObject(content), devices);
+}
+
+function extractOpenAiContent(data: unknown): string {
+  const obj = data as {
+    choices?: Array<{ message?: { content?: string } }>;
+    message?: { content?: string };
+    text?: string;
+  };
+  const content = obj?.choices?.[0]?.message?.content ?? obj?.message?.content ?? obj?.text;
+  if (typeof content !== 'string' || !content.trim()) {
+    throw new Error('Die Antwort des KI-Anbieters enthielt keinen Textinhalt.');
+  }
+  return content;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "FTUI Studio",
+  "description": "Visueller Drag-and-Drop FHEM FTUI3 Dashboard Builder mit moderner Home-Assistant-Ästhetik, Live-Gerätesimulation, jsonlist2-Import und FTUI3-HTML-Export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
