@@ -1,5 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Image as ImageIcon, Moon, Plus, RefreshCw, RotateCcw, Sun, X } from 'lucide-react';
+import {
+  Bot,
+  Image as ImageIcon,
+  Moon,
+  Plus,
+  Redo2,
+  RefreshCw,
+  RotateCcw,
+  Sun,
+  Undo2,
+  X,
+} from 'lucide-react';
 import { AiAssistantDrawer } from './components/AiAssistantDrawer';
 import { BackgroundPicker } from './components/BackgroundPicker';
 import { CodeExportView } from './components/CodeExportView';
@@ -33,6 +44,13 @@ import { fetchFhemDevicesLive, sendFhemLiveCommand } from './utils/fhemClient';
 const STORAGE_KEY = 'ftui_studio_project_v1';
 const AI_PREFS_KEY = 'ftui_studio_ai_prefs_v1';
 const FHEM_CONN_KEY = 'ftui_studio_fhem_conn_v1';
+const MAX_HISTORY_STEPS = 40;
+
+interface HistorySnapshot {
+  pages: DashboardPage[];
+  activePageId: string;
+  label: string;
+}
 
 function loadFhemConnectionPrefs(): Omit<FhemConnectionConfig, 'password' | 'liveSyncEnabled'> {
   try {
@@ -185,6 +203,18 @@ export default function App() {
   const fhemCsrfRef = useRef<string | null>(null);
   fhemCsrfRef.current = fhemSyncStatus.csrfToken;
 
+  const [history, setHistory] = useState<{
+    past: HistorySnapshot[];
+    future: HistorySnapshot[];
+  }>({ past: [], future: [] });
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const pagesRef = useRef<DashboardPage[]>(project.pages);
+  pagesRef.current = project.pages;
+  const activePageIdRef = useRef<string>(activePageId);
+  activePageIdRef.current = activePageId;
+  const lastCoalesceRef = useRef<{ key: string | null; time: number }>({ key: null, time: 0 });
+
   const [toast, setToast] = useState<string | null>(null);
 
   // Persist non-secret FHEM server connection settings (never the password)
@@ -269,20 +299,134 @@ export default function App() {
     return project.pages.find((p) => p.id === activePageId) || project.pages[0];
   }, [project.pages, activePageId]);
 
+  activePageIdRef.current = activePage.id;
+
   const selectedWidget = useMemo(() => {
     if (!selectedWidgetId || !activePage) return null;
     return activePage.widgets.find((w) => w.id === selectedWidgetId) || null;
   }, [activePage, selectedWidgetId]);
 
-  const updateActivePage = useCallback(
-    (updater: (page: DashboardPage) => DashboardPage) => {
-      setProject((prev) => ({
-        ...prev,
-        pages: prev.pages.map((p) => (p.id === activePage.id ? updater(p) : p)),
-      }));
+  const commitPagesChange = useCallback(
+    (
+      updater: (pages: DashboardPage[]) => DashboardPage[],
+      options: { label: string; nextActivePageId?: string; coalesceKey?: string }
+    ) => {
+      const currentPages = pagesRef.current;
+      const currentActiveId = activePageIdRef.current;
+      const nextPages = updater(currentPages);
+      if (nextPages === currentPages) return;
+
+      const now = Date.now();
+      const shouldCoalesce =
+        Boolean(options.coalesceKey) &&
+        lastCoalesceRef.current.key === options.coalesceKey &&
+        now - lastCoalesceRef.current.time < 750;
+
+      if (options.coalesceKey) {
+        lastCoalesceRef.current = { key: options.coalesceKey, time: now };
+      } else {
+        lastCoalesceRef.current = { key: null, time: 0 };
+      }
+
+      if (!shouldCoalesce) {
+        const snapshot: HistorySnapshot = {
+          pages: currentPages,
+          activePageId: currentActiveId,
+          label: options.label,
+        };
+        setHistory((prev) => ({
+          past: [...prev.past.slice(-(MAX_HISTORY_STEPS - 1)), snapshot],
+          future: [],
+        }));
+      }
+
+      setProject((prev) => ({ ...prev, pages: nextPages }));
+      if (options.nextActivePageId) {
+        setActivePageId(options.nextActivePageId);
+      }
     },
-    [activePage.id]
+    []
   );
+
+  const updateActivePage = useCallback(
+    (
+      updater: (page: DashboardPage) => DashboardPage,
+      options: { label: string; coalesceKey?: string } = { label: 'Seite geändert' }
+    ) => {
+      commitPagesChange(
+        (pages) => {
+          let changed = false;
+          const next = pages.map((p) => {
+            if (p.id !== activePageIdRef.current) return p;
+            const updated = updater(p);
+            if (updated !== p) changed = true;
+            return updated;
+          });
+          return changed ? next : pages;
+        },
+        options
+      );
+    },
+    [commitPagesChange]
+  );
+
+  const handleUndo = useCallback(() => {
+    const prev = historyRef.current;
+    if (prev.past.length === 0) return;
+
+    const previous = prev.past[prev.past.length - 1];
+    const currentSnapshot: HistorySnapshot = {
+      pages: pagesRef.current,
+      activePageId: activePageIdRef.current,
+      label: previous.label,
+    };
+
+    lastCoalesceRef.current = { key: null, time: 0 };
+    setHistory({
+      past: prev.past.slice(0, -1),
+      future: [currentSnapshot, ...prev.future.slice(0, MAX_HISTORY_STEPS - 1)],
+    });
+    setProject((p) => ({ ...p, pages: previous.pages }));
+
+    const restoredPage =
+      previous.pages.find((pg) => pg.id === previous.activePageId) || previous.pages[0];
+    if (restoredPage) {
+      setActivePageId(restoredPage.id);
+      setSelectedWidgetId((sel) =>
+        sel && restoredPage.widgets.some((w) => w.id === sel) ? sel : null
+      );
+    }
+    showToast(`Rückgängig: ${previous.label}`);
+  }, [showToast]);
+
+  const handleRedo = useCallback(() => {
+    const prev = historyRef.current;
+    if (prev.future.length === 0) return;
+
+    const next = prev.future[0];
+    const currentSnapshot: HistorySnapshot = {
+      pages: pagesRef.current,
+      activePageId: activePageIdRef.current,
+      label: next.label,
+    };
+
+    lastCoalesceRef.current = { key: null, time: 0 };
+    setHistory({
+      past: [...prev.past.slice(-(MAX_HISTORY_STEPS - 1)), currentSnapshot],
+      future: prev.future.slice(1),
+    });
+    setProject((p) => ({ ...p, pages: next.pages }));
+
+    const restoredPage =
+      next.pages.find((pg) => pg.id === next.activePageId) || next.pages[0];
+    if (restoredPage) {
+      setActivePageId(restoredPage.id);
+      setSelectedWidgetId((sel) =>
+        sel && restoredPage.widgets.some((w) => w.id === sel) ? sel : null
+      );
+    }
+    showToast(`Wiederholt: ${next.label}`);
+  }, [showToast]);
 
   /* -------------------------- FHEM LIVE SYNC & CMD ------------------------- */
   const handleSyncFhemNow = useCallback(
@@ -443,10 +587,13 @@ export default function App() {
       const clampedCol = Math.min(col, Math.max(1, activePage.columns - widget.colSpan + 1));
       widget.col = clampedCol;
 
-      updateActivePage((page) => ({
-        ...page,
-        widgets: [...page.widgets, widget],
-      }));
+      updateActivePage(
+        (page) => ({
+          ...page,
+          widgets: [...page.widgets, widget],
+        }),
+        { label: `„${device.alias}“ hinzugefügt` }
+      );
       setSelectedWidgetId(widget.id);
       showToast(`„${device.alias}“ eingefügt`);
     },
@@ -460,10 +607,13 @@ export default function App() {
       temp.col = slot.col;
       temp.row = slot.row;
 
-      updateActivePage((page) => ({
-        ...page,
-        widgets: [...page.widgets, temp],
-      }));
+      updateActivePage(
+        (page) => ({
+          ...page,
+          widgets: [...page.widgets, temp],
+        }),
+        { label: `„${device.alias}“ hinzugefügt` }
+      );
       setSelectedWidgetId(temp.id);
       setActiveTab('editor');
       showToast(`„${device.alias}“ auf „${activePage.name}“ platziert`);
@@ -475,10 +625,13 @@ export default function App() {
     (widgetType: WidgetType, col: number, row: number) => {
       const widget = createWidgetFromTemplate(widgetType, project.devices, col, row);
       widget.col = Math.min(col, Math.max(1, activePage.columns - widget.colSpan + 1));
-      updateActivePage((page) => ({
-        ...page,
-        widgets: [...page.widgets, widget],
-      }));
+      updateActivePage(
+        (page) => ({
+          ...page,
+          widgets: [...page.widgets, widget],
+        }),
+        { label: `Kachel „${widget.title}“ hinzugefügt` }
+      );
       setSelectedWidgetId(widget.id);
     },
     [project.devices, activePage.columns, updateActivePage]
@@ -490,10 +643,13 @@ export default function App() {
       const slot = findNextFreeSlot(activePage.widgets, activePage.columns, temp.colSpan, temp.rowSpan);
       temp.col = slot.col;
       temp.row = slot.row;
-      updateActivePage((page) => ({
-        ...page,
-        widgets: [...page.widgets, temp],
-      }));
+      updateActivePage(
+        (page) => ({
+          ...page,
+          widgets: [...page.widgets, temp],
+        }),
+        { label: `Kachel „${temp.title}“ hinzugefügt` }
+      );
       setSelectedWidgetId(temp.id);
     },
     [project.devices, activePage, updateActivePage]
@@ -501,40 +657,60 @@ export default function App() {
 
   const handleMoveWidget = useCallback(
     (widgetId: string, col: number, row: number) => {
-      updateActivePage((page) => ({
-        ...page,
-        widgets: page.widgets.map((w) =>
-          w.id === widgetId
-            ? {
-                ...w,
-                col: Math.min(Math.max(1, col), Math.max(1, page.columns - w.colSpan + 1)),
-                row: Math.max(1, row),
-              }
-            : w
-        ),
-      }));
+      updateActivePage(
+        (page) => {
+          const target = page.widgets.find((w) => w.id === widgetId);
+          if (!target) return page;
+          const nextCol = Math.min(Math.max(1, col), Math.max(1, page.columns - target.colSpan + 1));
+          const nextRow = Math.max(1, row);
+          if (target.col === nextCol && target.row === nextRow) return page;
+          return {
+            ...page,
+            widgets: page.widgets.map((w) =>
+              w.id === widgetId ? { ...w, col: nextCol, row: nextRow } : w
+            ),
+          };
+        },
+        { label: 'Kachel verschoben' }
+      );
     },
     [updateActivePage]
   );
 
   const handleResizeWidget = useCallback(
     (widgetId: string, colSpan: number, rowSpan: number) => {
-      updateActivePage((page) => ({
-        ...page,
-        widgets: page.widgets.map((w) =>
-          w.id === widgetId ? { ...w, colSpan, rowSpan } : w
-        ),
-      }));
+      updateActivePage(
+        (page) => {
+          const target = page.widgets.find((w) => w.id === widgetId);
+          if (!target || (target.colSpan === colSpan && target.rowSpan === rowSpan)) {
+            return page;
+          }
+          return {
+            ...page,
+            widgets: page.widgets.map((w) =>
+              w.id === widgetId ? { ...w, colSpan, rowSpan } : w
+            ),
+          };
+        },
+        { label: 'Kachelgröße geändert', coalesceKey: `resize:${widgetId}` }
+      );
     },
     [updateActivePage]
   );
 
   const handleUpdateWidget = useCallback(
     (widgetId: string, patch: Partial<DashboardWidget>) => {
-      updateActivePage((page) => ({
-        ...page,
-        widgets: page.widgets.map((w) => (w.id === widgetId ? { ...w, ...patch } : w)),
-      }));
+      const patchKey = Object.keys(patch).sort().join(',');
+      updateActivePage(
+        (page) => ({
+          ...page,
+          widgets: page.widgets.map((w) => (w.id === widgetId ? { ...w, ...patch } : w)),
+        }),
+        {
+          label: 'Kachel bearbeitet',
+          coalesceKey: `widget:${widgetId}:${patchKey}`,
+        }
+      );
     },
     [updateActivePage]
   );
@@ -555,10 +731,13 @@ export default function App() {
         col: slot.col,
         row: slot.row,
       };
-      updateActivePage((page) => ({
-        ...page,
-        widgets: [...page.widgets, copy],
-      }));
+      updateActivePage(
+        (page) => ({
+          ...page,
+          widgets: [...page.widgets, copy],
+        }),
+        { label: `„${source.title}“ dupliziert` }
+      );
       setSelectedWidgetId(copy.id);
     },
     [activePage, updateActivePage]
@@ -566,14 +745,68 @@ export default function App() {
 
   const handleDeleteWidget = useCallback(
     (widgetId: string) => {
-      updateActivePage((page) => ({
-        ...page,
-        widgets: page.widgets.filter((w) => w.id !== widgetId),
-      }));
+      const existing = activePage.widgets.find((w) => w.id === widgetId);
+      updateActivePage(
+        (page) => ({
+          ...page,
+          widgets: page.widgets.filter((w) => w.id !== widgetId),
+        }),
+        { label: existing ? `„${existing.title}“ gelöscht` : 'Kachel gelöscht' }
+      );
       setSelectedWidgetId((prev) => (prev === widgetId ? null : prev));
     },
-    [updateActivePage]
+    [activePage.widgets, updateActivePage]
   );
+
+  // Keyboard shortcuts for Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y), and Delete selected widget
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (activeTab !== 'editor' || backgroundModalOpen || aiDrawerOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && !e.altKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+
+      if (mod && !e.altKey && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
+        return;
+      }
+
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedWidgetId) {
+        e.preventDefault();
+        handleDeleteWidget(selectedWidgetId);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeTab,
+    backgroundModalOpen,
+    aiDrawerOpen,
+    selectedWidgetId,
+    handleUndo,
+    handleRedo,
+    handleDeleteWidget,
+  ]);
 
   /* ---------------------------- PAGE OPERATIONS ---------------------------- */
   const handleAddPage = () => {
@@ -587,18 +820,23 @@ export default function App() {
       rowHeight: 132,
       widgets: [],
     };
-    setProject((prev) => ({ ...prev, pages: [...prev.pages, newPage] }));
-    setActivePageId(newId);
+    commitPagesChange((pages) => [...pages, newPage], {
+      label: `Seite „${newPage.name}“ erstellt`,
+      nextActivePageId: newId,
+    });
     setSelectedWidgetId(null);
   };
 
   const handleDeletePage = (pageId: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (project.pages.length <= 1) return;
+    const targetPage = project.pages.find((p) => p.id === pageId);
     const remaining = project.pages.filter((p) => p.id !== pageId);
-    setProject((prev) => ({ ...prev, pages: remaining }));
+    commitPagesChange(() => remaining, {
+      label: targetPage ? `Seite „${targetPage.name}“ gelöscht` : 'Seite gelöscht',
+      nextActivePageId: activePageId === pageId ? remaining[0].id : undefined,
+    });
     if (activePageId === pageId) {
-      setActivePageId(remaining[0].id);
       setSelectedWidgetId(null);
     }
   };
@@ -643,39 +881,41 @@ export default function App() {
           background: result.background ?? { type: 'pattern', patternId: 'dots' },
           widgets: result.widgets,
         };
-        setProject((prev) => ({
-          ...prev,
-          pages: [...prev.pages, newPage],
-        }));
-        setActivePageId(newId);
+        commitPagesChange((pages) => [...pages, newPage], {
+          label: `KI-Seite „${result.pageName}“ erstellt`,
+          nextActivePageId: newId,
+        });
         setSelectedWidgetId(null);
         setActiveTab('editor');
         showToast(`KI-Seite „${result.pageName}“ mit ${result.widgets.length} Kacheln erstellt`);
       } else {
-        updateActivePage((page) => ({
-          ...page,
-          name: result.pageName || page.name,
-          columns: result.columns,
-          background: result.background ?? page.background,
-          widgets: result.widgets,
-        }));
+        updateActivePage(
+          (page) => ({
+            ...page,
+            name: result.pageName || page.name,
+            columns: result.columns,
+            background: result.background ?? page.background,
+            widgets: result.widgets,
+          }),
+          { label: `KI-Umbau „${result.pageName}“` }
+        );
         setSelectedWidgetId(null);
         showToast(`Seite „${result.pageName}“ aktualisiert (${result.widgets.length} Kacheln)`);
       }
     },
-    [updateActivePage, showToast]
+    [commitPagesChange, updateActivePage, showToast]
   );
 
   const handleResetDemo = () => {
-    const fresh: FtuiProject = {
-      version: 1,
+    commitPagesChange(() => DEFAULT_PAGES, {
+      label: 'Standard-Dashboard wiederhergestellt',
+      nextActivePageId: DEFAULT_PAGES[0].id,
+    });
+    setProject((prev) => ({
+      ...prev,
       name: 'Mein FHEM Smart Home',
-      theme: project.theme,
-      pages: DEFAULT_PAGES,
       devices: DEFAULT_FHEM_DEVICES,
-    };
-    setProject(fresh);
-    setActivePageId(DEFAULT_PAGES[0].id);
+    }));
     setSelectedWidgetId(null);
     showToast('Standard-Dashboard wiederhergestellt');
   };
@@ -785,6 +1025,39 @@ export default function App() {
 
           {/* Right Workspace Utilities */}
           <div className="flex items-center gap-2 shrink-0">
+            {activeTab === 'editor' && (
+              <div className="inline-flex items-center rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-[#151B28] p-0.5">
+                <button
+                  type="button"
+                  onClick={handleUndo}
+                  disabled={history.past.length === 0}
+                  title={
+                    history.past.length > 0
+                      ? `Rückgängig: ${history.past[history.past.length - 1].label} (Strg+Z)`
+                      : 'Rückgängig (Strg+Z)'
+                  }
+                  aria-label="Rückgängig"
+                  className="h-7 w-7 rounded-md inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-35 disabled:hover:bg-transparent transition-colors cursor-pointer disabled:cursor-default"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRedo}
+                  disabled={history.future.length === 0}
+                  title={
+                    history.future.length > 0
+                      ? `Wiederholen: ${history.future[0].label} (Strg+Y)`
+                      : 'Wiederholen (Strg+Y)'
+                  }
+                  aria-label="Wiederholen"
+                  className="h-7 w-7 rounded-md inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white disabled:opacity-35 disabled:hover:bg-transparent transition-colors cursor-pointer disabled:cursor-default"
+                >
+                  <Redo2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {fhemConfig.liveSyncEnabled && (
               <button
                 type="button"
@@ -905,7 +1178,13 @@ export default function App() {
               devices={project.devices}
               onUpdateWidget={handleUpdateWidget}
               onDeleteWidget={handleDeleteWidget}
-              onUpdatePage={(patch) => updateActivePage((p) => ({ ...p, ...patch }))}
+              onUpdatePage={(patch) => {
+                const key = Object.keys(patch).sort().join(',');
+                updateActivePage((p) => ({ ...p, ...patch }), {
+                  label: 'background' in patch ? 'Hintergrund geändert' : 'Seiteneinstellungen geändert',
+                  coalesceKey: `page:${activePage.id}:${key}`,
+                });
+              }}
             />
           </>
         )}
@@ -998,7 +1277,12 @@ export default function App() {
               <BackgroundPicker
                 background={activePage.background}
                 theme={project.theme}
-                onChange={(nextBg) => updateActivePage((p) => ({ ...p, background: nextBg }))}
+                onChange={(nextBg) =>
+                  updateActivePage((p) => ({ ...p, background: nextBg }), {
+                    label: 'Hintergrund geändert',
+                    coalesceKey: `page:${activePage.id}:background`,
+                  })
+                }
               />
             </div>
 
