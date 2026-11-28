@@ -116,17 +116,65 @@ const VALID_ICONS: WidgetIconName[] = [
 
 const VALID_PATTERNS: BackgroundPatternId[] = ['dots', 'grid', 'diagonal', 'aurora', 'blueprint'];
 
-export function buildAiSystemPrompt(devices: FhemDevice[], currentPage?: DashboardPage): string {
-  const deviceInventory = devices.map((d) => ({
-    name: d.name,
-    alias: d.alias,
-    room: d.room,
-    fhemType: d.fhemType,
-    category: d.category,
-    readings: Object.keys(d.readings),
-    setList: d.setList,
-    hasHistory: Boolean(d.history && d.history.length > 0),
-  }));
+// Prompt-Größenbegrenzung (verhindert HTTP 413 / Token-Limits bei großen FHEM-Installationen)
+const MAX_PROMPT_DEVICES = 120;
+const MAX_INVENTORY_CHARS = 28000;
+const MAX_SETLIST_ENTRIES = 8;
+const MAX_READINGS_PER_DEVICE = 15;
+
+function selectRelevantDevices(devices: FhemDevice[], userPrompt?: string): FhemDevice[] {
+  if (devices.length <= MAX_PROMPT_DEVICES) return devices;
+
+  const words = (userPrompt ?? '')
+    .toLowerCase()
+    .split(/[^a-zäöüß0-9]+/)
+    .filter((w) => w.length >= 3);
+  if (words.length === 0) return devices.slice(0, MAX_PROMPT_DEVICES);
+
+  const scored = devices.map((d) => {
+    const haystack = [d.name, d.alias, d.room, d.category, d.fhemType]
+      .map((v) => String(v ?? ''))
+      .join(' ')
+      .toLowerCase();
+    let score = 0;
+    for (const w of words) {
+      if (haystack.includes(w)) score++;
+    }
+    return { d, score };
+  });
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, MAX_PROMPT_DEVICES).map((x) => x.d);
+}
+
+export function buildAiSystemPrompt(
+  devices: FhemDevice[],
+  currentPage?: DashboardPage,
+  userPrompt?: string
+): string {
+  const selected = selectRelevantDevices(devices, userPrompt);
+
+  let deviceInventory = selected.map((d) => {
+    const entry: Record<string, unknown> = {
+      name: d.name,
+      alias: d.alias,
+      room: d.room,
+      fhemType: d.fhemType,
+      category: d.category,
+      readings: Object.keys(d.readings).slice(0, MAX_READINGS_PER_DEVICE),
+      setList: (d.setList ?? []).slice(0, MAX_SETLIST_ENTRIES),
+    };
+    if (d.history && d.history.length > 0) entry.hasHistory = true;
+    return entry;
+  });
+
+  while (JSON.stringify(deviceInventory).length > MAX_INVENTORY_CHARS && deviceInventory.length > 10) {
+    deviceInventory = deviceInventory.slice(0, Math.floor(deviceInventory.length * 0.8));
+  }
+
+  const inventoryNote =
+    deviceInventory.length < devices.length
+      ? `\nHINWEIS: Aus Platzgründen wurden nur ${deviceInventory.length} von ${devices.length} Geräten übermittelt (nach Relevanz zur Anfrage). Verwende ausschließlich diese Geräte.`
+      : '';
 
   const galleryInfo = BACKGROUND_GALLERY_IMAGES.map((g) => ({
     id: g.id,
@@ -172,7 +220,7 @@ VERFÜGBARE GALERIE-HINTERGRUNDBILDER:
 ${JSON.stringify(galleryInfo)}
 
 VORHANDENE FHEM-GERÄTE DES NUTZERS:
-${JSON.stringify(deviceInventory)}
+${JSON.stringify(deviceInventory)}${inventoryNote}
 ${currentPageContext}
 
 ERWARTETES JSON-SCHEMA:
@@ -537,7 +585,7 @@ export async function requestAiPageGeneration(params: {
   customConfig: CustomAiProviderConfig;
 }): Promise<GeneratedPageResult> {
   const { prompt, devices, currentPage, providerMode, customConfig } = params;
-  const systemPrompt = buildAiSystemPrompt(devices, currentPage);
+  const systemPrompt = buildAiSystemPrompt(devices, currentPage, prompt);
 
   if (providerMode === 'builtin') {
     const res = await fetch('/api/ai/generate-page', {
