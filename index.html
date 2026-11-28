@@ -3,17 +3,52 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0B0F17" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#F4F6F9" media="(prefers-color-scheme: light)" />
     <title>FTUI Studio — Visueller FHEM FTUI3 Dashboard Builder</title>
-    <meta name="description" content="Visueller Drag-and-Drop FHEM FTUI3 Dashboard Builder mit moderner Home-Assistant-Ästhetik, Live-Gerätesimulation, jsonlist2-Import und FTUI3-HTML-Export." />
-    <meta property="og:title" content="FTUI Studio — Visueller FHEM FTUI3 Dashboard Builder" />
-    <meta property="og:description" content="Erstelle moderne FHEM FTUI3 Dashboards direkt im Browser per Drag & Drop." />
+    <meta
+      name="description"
+      content="Visueller Drag-and-Drop FHEM FTUI3 Dashboard Builder im Home-Assistant-Stil mit Live-Sync, Wetter-Anzeige, KI-Assistent, Seitenhintergründen, Undo/Redo und FTUI3-HTML-Export."
+    />
+    <meta
+      name="keywords"
+      content="FHEM, FTUI3, Tablet UI, Smart Home, Dashboard Builder, Drag and Drop, Home Assistant, OpenWeatherMap, Docker, Portainer"
+    />
+    <meta property="og:locale" content="de_DE" />
     <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="FTUI Studio" />
+    <meta property="og:title" content="🏠 FTUI Studio — Visueller FHEM FTUI3 Dashboard Builder" />
+    <meta
+      property="og:description"
+      content="✨ Baue moderne FHEM FTUI3 Dashboards direkt im Browser per Drag & Drop — mit FHEM Live-Sync, Wetter-Anzeige, KI-Assistent & Docker/Portainer-Support."
+    />
+    <meta property="og:image" content="/src/assets/images/ftui_studio_banner_1795861248454.jpg" />
+    <meta property="og:image:alt" content="FTUI Studio — Moderner visueller FHEM FTUI3 Dashboard Builder" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="🏠 FTUI Studio — Visueller FHEM FTUI3 Dashboard Builder" />
+    <meta
+      name="twitter:description"
+      content="✨ Drag & Drop FHEM FTUI3 Dashboard Builder mit Live-Sync, 13 Widget-Templates, KI-Assistent und sofortigem FTUI3-HTML-Export."
+    />
+    <meta name="twitter:image" content="/src/assets/images/ftui_studio_banner_1795861248454.jpg" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230B0F17'/%3E%3Crect x='10' y='10' width='20' height='20' rx='6' fill='%230EA5E9'/%3E%3Crect x='34' y='10' width='20' height='20' rx='6' fill='%23F59E0B'/%3E%3Crect x='10' y='34' width='20' height='20' rx='6' fill='%2310B981'/%3E%3Crect x='34' y='34' width='20' height='20' rx='6' fill='%236366F1'/%3E%3C/svg%3E"
+    />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
   </head>
   <body class="bg-[#F4F6F9] dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 antialiased selection:bg-sky-500/20 selection:text-sky-600 dark:selection:text-sky-300">
+    <noscript>
+      <div class="p-8 text-center font-sans text-sm">
+        Bitte aktiviere JavaScript, um FTUI Studio zu verwenden.
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

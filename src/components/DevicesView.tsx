@@ -15,6 +15,7 @@ import {
   Server,
   Trash2,
   Upload,
+  Wand2,
 } from 'lucide-react';
 import { parseFhemJsonList2 } from '../data/defaultFhemDevices';
 import {
@@ -36,6 +37,7 @@ interface DevicesViewProps {
   onDeleteDevice: (deviceName: string) => void;
   onResetDevices: () => void;
   onAddToDashboard: (device: FhemDevice) => void;
+  onOpenConfigAnalyzer: (mode: 'paste' | 'existing') => void;
 }
 
 const SAMPLE_JSONLIST2 = JSON.stringify(
@@ -125,6 +127,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
   onDeleteDevice,
   onResetDevices,
   onAddToDashboard,
+  onOpenConfigAnalyzer,
 }) => {
   const [search, setSearch] = useState('');
   const [roomFilter, setRoomFilter] = useState('Alle');
@@ -276,7 +279,16 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onOpenConfigAnalyzer('paste')}
+              className="h-9 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-2 border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Wand2 className="w-4 h-4" />
+              Config-Analyzer &amp; Auto-Dashboard
+            </button>
+
             <button
               type="button"
               onClick={() => setPanelMode(panelMode === 'import' ? 'none' : 'import')}
@@ -287,7 +299,7 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
               }`}
             >
               <FileJson className="w-4 h-4" />
-              Manueller jsonlist2-Import
+              jsonlist2-Import
             </button>
 
             <button
@@ -504,19 +516,40 @@ export const DevicesView: React.FC<DevicesViewProps> = ({
                 <span>{fhemSyncStatus.errorMessage}</span>
               </div>
             ) : fhemSyncStatus.state === 'connected' && fhemSyncStatus.lastSyncAt ? (
-              <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span className="tabular-nums">
-                  Synchronisiert um {fhemSyncStatus.lastSyncAt} · {fhemSyncStatus.syncedDeviceCount} Geräte geladen
-                  {fhemSyncStatus.csrfToken ? ' · CSRF-Token erkannt' : ''}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+                <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span className="tabular-nums">
+                    Synchronisiert um {fhemSyncStatus.lastSyncAt} · {fhemSyncStatus.syncedDeviceCount} Geräte geladen
+                    {fhemSyncStatus.csrfToken ? ' · CSRF-Token erkannt' : ''}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenConfigAnalyzer('existing')}
+                  className="text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <Wand2 className="w-3.5 h-3.5" />
+                  Dashboards daraus automatisch aufbauen
+                </button>
               </div>
             ) : (
-              <span className="text-slate-500 dark:text-slate-400">
-                Tipp für direkten Browser-Abruf im Heimnetz: in FHEM{' '}
-                <code className="font-mono text-slate-700 dark:text-slate-300">attr WEB CORS 1</code>{' '}
-                setzen.
-              </span>
+              <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+                <span className="text-slate-500 dark:text-slate-400">
+                  Tipp für direkten Browser-Abruf im Heimnetz: in FHEM{' '}
+                  <code className="font-mono text-slate-700 dark:text-slate-300">attr WEB CORS 1</code>{' '}
+                  setzen.
+                </span>
+                {devices.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenConfigAnalyzer('existing')}
+                    className="text-xs font-medium text-sky-600 dark:text-sky-400 hover:underline cursor-pointer whitespace-nowrap"
+                  >
+                    Aktuelle {devices.length} Geräte analysieren
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </section>

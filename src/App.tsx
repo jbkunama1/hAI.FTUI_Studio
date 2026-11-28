@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
+  FileCode2,
   Image as ImageIcon,
   Moon,
   Plus,
@@ -12,12 +13,18 @@ import {
   X,
 } from 'lucide-react';
 import { AiAssistantDrawer } from './components/AiAssistantDrawer';
+import { AutomationBuilderView } from './components/AutomationBuilderView';
 import { BackgroundPicker } from './components/BackgroundPicker';
-import { CodeExportView } from './components/CodeExportView';
+import { CodeExportFormat, CodeExportView } from './components/CodeExportView';
+import {
+  ConfigAnalyzerModal,
+  ConfigAutoBuildPayload,
+} from './components/ConfigAnalyzerModal';
 import { DevicesView } from './components/DevicesView';
 import { GridCanvas } from './components/GridCanvas';
 import { LeftSidebar } from './components/LeftSidebar';
 import { RightInspector } from './components/RightInspector';
+import { DEFAULT_AUTOMATIONS, createNewAutomationRule } from './data/defaultAutomations';
 import { DEFAULT_PAGES } from './data/defaultDashboard';
 import {
   DEFAULT_FHEM_DEVICES,
@@ -26,6 +33,7 @@ import {
 } from './data/defaultFhemDevices';
 import {
   ActiveWorkspaceTab,
+  AutomationRule,
   DashboardPage,
   DashboardWidget,
   FhemConnectionConfig,
@@ -39,6 +47,10 @@ import {
   CustomAiProviderConfig,
   GeneratedPageResult,
 } from './utils/aiPageBuilder';
+import {
+  evaluateAutomationComparison,
+  sanitizeFhemIdentifier,
+} from './utils/automationExport';
 import { fetchFhemDevicesLive, sendFhemLiveCommand } from './utils/fhemClient';
 
 const STORAGE_KEY = 'ftui_studio_project_v1';
@@ -119,7 +131,12 @@ function loadInitialProject(): FtuiProject {
     if (raw) {
       const parsed = JSON.parse(raw) as FtuiProject;
       if (Array.isArray(parsed.pages) && parsed.pages.length > 0 && Array.isArray(parsed.devices)) {
-        return parsed;
+        return {
+          ...parsed,
+          automations: Array.isArray(parsed.automations)
+            ? parsed.automations
+            : DEFAULT_AUTOMATIONS,
+        };
       }
     }
   } catch {
@@ -131,6 +148,7 @@ function loadInitialProject(): FtuiProject {
     theme: 'dark',
     pages: DEFAULT_PAGES,
     devices: DEFAULT_FHEM_DEVICES,
+    automations: DEFAULT_AUTOMATIONS,
   };
 }
 
@@ -169,11 +187,16 @@ function findNextFreeSlot(
 
 export default function App() {
   const [project, setProject] = useState<FtuiProject>(loadInitialProject);
+  const projectRef = useRef(project);
+  projectRef.current = project;
   const [activeTab, setActiveTab] = useState<ActiveWorkspaceTab>('editor');
+  const [codeExportFormat, setCodeExportFormat] = useState<CodeExportFormat>('full-html');
   const [activePageId, setActivePageId] = useState<string>(() => project.pages[0]?.id || 'page_overview');
   const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
   const [backgroundModalOpen, setBackgroundModalOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
+  const [configModalOpen, setConfigModalOpen] = useState(false);
+  const [configModalInitialMode, setConfigModalInitialMode] = useState<'paste' | 'existing'>('paste');
   const [initialAiPrefs] = useState(loadAiPrefs);
   const [aiProviderMode, setAiProviderMode] = useState<AiProviderMode>(initialAiPrefs.mode);
   // API key is held strictly in React session memory and never persisted to localStorage
@@ -504,7 +527,7 @@ export default function App() {
     handleSyncFhemNow,
   ]);
 
-  const handleDeviceCommand = useCallback(
+  const applySingleReadingUpdate = useCallback(
     (deviceName: string, reading: string, value: string | number) => {
       setProject((prev) => ({
         ...prev,
@@ -536,6 +559,97 @@ export default function App() {
       }
     },
     [showToast]
+  );
+
+  const executeAutomationRule = useCallback(
+    (rule: AutomationRule, manualTest = false) => {
+      const runAction = (action: AutomationRule['actions'][number]) => {
+        if (!action.deviceName) return;
+        const cmd = action.command.trim();
+        const rawVal = action.value?.trim() ?? '';
+        const numVal = Number(rawVal.replace(',', '.'));
+        const parsedVal: string | number =
+          rawVal !== '' && !Number.isNaN(numVal) ? numVal : rawVal;
+
+        if (cmd === 'on' || cmd === 'off') {
+          applySingleReadingUpdate(action.deviceName, 'state', cmd);
+          const targetDev = projectRef.current.devices.find((d) => d.name === action.deviceName);
+          if (targetDev && 'pct' in targetDev.readings) {
+            applySingleReadingUpdate(action.deviceName, 'pct', cmd === 'on' ? 80 : 0);
+          }
+          return;
+        }
+        if (cmd === 'toggle') {
+          const targetDev = projectRef.current.devices.find((d) => d.name === action.deviceName);
+          const isOn = String(targetDev?.readings.state ?? 'off').toLowerCase() === 'on';
+          applySingleReadingUpdate(action.deviceName, 'state', isOn ? 'off' : 'on');
+          return;
+        }
+        if (rawVal !== '') {
+          applySingleReadingUpdate(action.deviceName, cmd, parsedVal);
+          if (cmd === 'pct' && typeof parsedVal === 'number') {
+            applySingleReadingUpdate(action.deviceName, 'state', parsedVal > 0 ? 'on' : 'off');
+          }
+        } else {
+          applySingleReadingUpdate(action.deviceName, 'state', cmd);
+        }
+      };
+
+      for (const action of rule.actions) {
+        const delayMs = Math.min(10000, Math.max(0, (action.delaySec || 0) * 1000));
+        if (delayMs > 0) {
+          window.setTimeout(() => runAction(action), delayMs);
+        } else {
+          runAction(action);
+        }
+      }
+
+      showToast(
+        manualTest
+          ? `Regel getestet: „${rule.name}“ (${rule.actions.length} ${
+              rule.actions.length === 1 ? 'Aktion' : 'Aktionen'
+            })`
+          : `Automation ausgelöst: „${rule.name}“`
+      );
+    },
+    [applySingleReadingUpdate, showToast]
+  );
+
+  const handleDeviceCommand = useCallback(
+    (deviceName: string, reading: string, value: string | number) => {
+      const prevDevices = projectRef.current.devices;
+      const prevDevice = prevDevices.find((d) => d.name === deviceName);
+      const prevValue = prevDevice?.readings[reading];
+
+      applySingleReadingUpdate(deviceName, reading, value);
+
+      // Single-pass live evaluation of enabled automations for this trigger
+      const rules = projectRef.current.automations || [];
+      if (rules.length === 0 || prevValue === value) return;
+
+      const updatedDevices = prevDevices.map((d) =>
+        d.name === deviceName ? { ...d, readings: { ...d.readings, [reading]: value } } : d
+      );
+      const devMap = new Map(updatedDevices.map((d) => [d.name, d]));
+
+      for (const rule of rules) {
+        if (!rule.enabled) continue;
+        if (rule.trigger.deviceName !== deviceName || rule.trigger.reading !== reading) continue;
+        if (!evaluateAutomationComparison(value, rule.trigger.operator, rule.trigger.value)) {
+          continue;
+        }
+        const allCondsOk = (rule.conditions || []).every((c) => {
+          const cDev = devMap.get(c.deviceName);
+          return cDev
+            ? evaluateAutomationComparison(cDev.readings[c.reading], c.operator, c.value)
+            : false;
+        });
+        if (allCondsOk) {
+          executeAutomationRule(rule, false);
+        }
+      }
+    },
+    [applySingleReadingUpdate, executeAutomationRule]
   );
 
   const handleSceneTrigger = useCallback(
@@ -761,7 +875,7 @@ export default function App() {
   // Keyboard shortcuts for Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y), and Delete selected widget
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (activeTab !== 'editor' || backgroundModalOpen || aiDrawerOpen) return;
+      if (activeTab !== 'editor' || backgroundModalOpen || aiDrawerOpen || configModalOpen) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -802,6 +916,7 @@ export default function App() {
     activeTab,
     backgroundModalOpen,
     aiDrawerOpen,
+    configModalOpen,
     selectedWidgetId,
     handleUndo,
     handleRedo,
@@ -906,6 +1021,136 @@ export default function App() {
     [commitPagesChange, updateActivePage, showToast]
   );
 
+  const handleOpenConfigAnalyzer = useCallback((mode: 'paste' | 'existing' = 'paste') => {
+    setConfigModalInitialMode(mode);
+    setConfigModalOpen(true);
+  }, []);
+
+  const handleApplyConfigAutoBuild = useCallback(
+    (payload: ConfigAutoBuildPayload) => {
+      const { pages: generatedPages, devices: analyzedDevices, automations, applyMode, importAutomations } =
+        payload;
+      if (generatedPages.length === 0) return;
+
+      const nextActiveId = generatedPages[0].id;
+      const totalWidgets = generatedPages.reduce((sum, p) => sum + p.widgets.length, 0);
+
+      // Update pages through history stack so full Undo (Strg+Z) works cleanly
+      commitPagesChange(
+        (existingPages) =>
+          applyMode === 'replace' ? generatedPages : [...existingPages, ...generatedPages],
+        {
+          label: `Auto-Dashboard (${generatedPages.length} ${
+            generatedPages.length === 1 ? 'Seite' : 'Seiten'
+          })`,
+          nextActivePageId: nextActiveId,
+        }
+      );
+
+      // Sync analyzed devices and optional detected notify automations
+      setProject((prev) => {
+        let nextDevices: FhemDevice[];
+        if (applyMode === 'replace') {
+          nextDevices = analyzedDevices;
+        } else {
+          const map = new Map(prev.devices.map((d) => [d.name, d]));
+          for (const d of analyzedDevices) {
+            map.set(d.name, d);
+          }
+          nextDevices = Array.from(map.values());
+        }
+
+        let nextAutomations = prev.automations || [];
+        if (importAutomations && automations.length > 0) {
+          if (applyMode === 'replace') {
+            nextAutomations = automations;
+          } else {
+            const existingNames = new Set(nextAutomations.map((a) => a.fhemName));
+            const uniqueNew = automations.filter((a) => !existingNames.has(a.fhemName));
+            nextAutomations = [...uniqueNew, ...nextAutomations];
+          }
+        }
+
+        return {
+          ...prev,
+          devices: nextDevices,
+          automations: nextAutomations,
+        };
+      });
+
+      setSelectedWidgetId(null);
+      setActiveTab('editor');
+
+      const autoSuffix =
+        importAutomations && automations.length > 0
+          ? ` · ${automations.length} Automationen`
+          : '';
+      showToast(
+        `${generatedPages.length} ${
+          generatedPages.length === 1 ? 'Dashboard' : 'Dashboards'
+        } automatisch erstellt (${totalWidgets} Kacheln${autoSuffix})`
+      );
+    },
+    [commitPagesChange, showToast]
+  );
+
+  /* ------------------------- AUTOMATION OPERATIONS ------------------------- */
+  const handleAddAutomation = (): AutomationRule => {
+    const currentRules = projectRef.current.automations || [];
+    const created = createNewAutomationRule(projectRef.current.devices, currentRules.length);
+    setProject((prev) => ({
+      ...prev,
+      automations: [created, ...(prev.automations || [])],
+    }));
+    showToast(`Regel „${created.name}“ erstellt`);
+    return created;
+  };
+
+  const handleUpdateAutomation = (ruleId: string, patch: Partial<AutomationRule>) => {
+    setProject((prev) => ({
+      ...prev,
+      automations: (prev.automations || []).map((r) =>
+        r.id === ruleId ? { ...r, ...patch } : r
+      ),
+    }));
+  };
+
+  const handleDuplicateAutomation = (ruleId: string): AutomationRule | null => {
+    const source = (projectRef.current.automations || []).find((r) => r.id === ruleId);
+    if (!source) return null;
+    const copy: AutomationRule = {
+      ...source,
+      id: `auto_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: `${source.name} (Kopie)`,
+      fhemName: sanitizeFhemIdentifier(`${source.fhemName}_Kopie`),
+      conditions: (source.conditions || []).map((c, idx) => ({
+        ...c,
+        id: `cond_${Date.now()}_${idx}`,
+      })),
+      actions: source.actions.map((a, idx) => ({
+        ...a,
+        id: `act_${Date.now()}_${idx}`,
+      })),
+    };
+    setProject((prev) => ({
+      ...prev,
+      automations: [copy, ...(prev.automations || [])],
+    }));
+    showToast(`Regel „${source.name}“ dupliziert`);
+    return copy;
+  };
+
+  const handleDeleteAutomation = (ruleId: string) => {
+    const target = (projectRef.current.automations || []).find((r) => r.id === ruleId);
+    setProject((prev) => ({
+      ...prev,
+      automations: (prev.automations || []).filter((r) => r.id !== ruleId),
+    }));
+    if (target) {
+      showToast(`Regel „${target.name}“ gelöscht`);
+    }
+  };
+
   const handleResetDemo = () => {
     commitPagesChange(() => DEFAULT_PAGES, {
       label: 'Standard-Dashboard wiederhergestellt',
@@ -915,6 +1160,7 @@ export default function App() {
       ...prev,
       name: 'Mein FHEM Smart Home',
       devices: DEFAULT_FHEM_DEVICES,
+      automations: DEFAULT_AUTOMATIONS,
     }));
     setSelectedWidgetId(null);
     showToast('Standard-Dashboard wiederhergestellt');
@@ -923,6 +1169,7 @@ export default function App() {
   const navItems: { id: ActiveWorkspaceTab; label: string }[] = [
     { id: 'editor', label: 'Editor' },
     { id: 'preview', label: 'Vorschau' },
+    { id: 'automations', label: 'Automationen' },
     { id: 'devices', label: 'Geräte' },
     { id: 'code', label: 'FTUI3 Code' },
   ];
@@ -1084,6 +1331,16 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => handleOpenConfigAnalyzer('paste')}
+              title="fhem.cfg oder jsonlist2 einlesen und Dashboards automatisch aufbauen"
+              className="h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-[#151B28] text-slate-700 dark:text-slate-200 hover:border-sky-500/60 hover:text-sky-600 dark:hover:text-sky-400 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <FileCode2 className="w-3.5 h-3.5" />
+              Config-Import
+            </button>
+
+            <button
+              type="button"
               onClick={() => setAiDrawerOpen(true)}
               title="Seite per KI-Assistent erstellen"
               className="h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold bg-sky-500/12 text-sky-600 dark:text-sky-400 hover:bg-sky-500/20 transition-colors cursor-pointer whitespace-nowrap"
@@ -1154,6 +1411,7 @@ export default function App() {
               onQuickAddDevice={handleQuickAddDevice}
               onQuickAddWidget={handleQuickAddWidget}
               onOpenImportDevices={() => setActiveTab('devices')}
+              onOpenConfigAnalyzer={() => handleOpenConfigAnalyzer('paste')}
             />
             <GridCanvas
               page={activePage}
@@ -1208,6 +1466,22 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'automations' && (
+          <AutomationBuilderView
+            rules={project.automations || []}
+            devices={project.devices}
+            onAddRule={handleAddAutomation}
+            onUpdateRule={handleUpdateAutomation}
+            onDuplicateRule={handleDuplicateAutomation}
+            onDeleteRule={handleDeleteAutomation}
+            onTestRule={(rule) => executeAutomationRule(rule, true)}
+            onOpenCodeExport={(fmt) => {
+              setCodeExportFormat(fmt);
+              setActiveTab('code');
+            }}
+          />
+        )}
+
         {activeTab === 'devices' && (
           <DevicesView
             devices={project.devices}
@@ -1226,6 +1500,7 @@ export default function App() {
               showToast('Beispielgeräte wiederhergestellt');
             }}
             onAddToDashboard={handleQuickAddDevice}
+            onOpenConfigAnalyzer={handleOpenConfigAnalyzer}
           />
         )}
 
@@ -1233,8 +1508,14 @@ export default function App() {
           <CodeExportView
             project={project}
             activePage={activePage}
+            initialFormat={codeExportFormat}
             onImportProjectJson={(loaded) => {
-              setProject(loaded);
+              setProject({
+                ...loaded,
+                automations: Array.isArray(loaded.automations)
+                  ? loaded.automations
+                  : DEFAULT_AUTOMATIONS,
+              });
               setActivePageId(loaded.pages[0]?.id || 'page_overview');
               setSelectedWidgetId(null);
               setActiveTab('editor');
@@ -1312,6 +1593,15 @@ export default function App() {
           setCustomAiConfig((prev) => ({ ...prev, ...patch }))
         }
         onApplyGeneratedPage={handleApplyGeneratedPage}
+      />
+
+      {/* FHEM Config-Analyzer & Auto-Dashboard-Builder Modal */}
+      <ConfigAnalyzerModal
+        open={configModalOpen}
+        initialMode={configModalInitialMode}
+        existingDevices={project.devices}
+        onClose={() => setConfigModalOpen(false)}
+        onApplyAutoBuild={handleApplyConfigAutoBuild}
       />
 
       {/* Non-intrusive Toast Notification */}

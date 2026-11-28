@@ -114,15 +114,52 @@ export interface DashboardPage {
   widgets: DashboardWidget[];
 }
 
+export type AutomationOperator = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains';
+
+export interface AutomationTrigger {
+  deviceName: string;
+  reading: string;
+  operator: AutomationOperator;
+  value: string;
+}
+
+export interface AutomationCondition {
+  id: string;
+  deviceName: string;
+  reading: string;
+  operator: AutomationOperator;
+  value: string;
+}
+
+export interface AutomationAction {
+  id: string;
+  deviceName: string;
+  command: string;
+  value?: string;
+  delaySec?: number;
+}
+
+export interface AutomationRule {
+  id: string;
+  name: string;
+  fhemName: string;
+  description?: string;
+  enabled: boolean;
+  trigger: AutomationTrigger;
+  conditions: AutomationCondition[];
+  actions: AutomationAction[];
+}
+
 export interface FtuiProject {
   version: 1;
   name: string;
   theme: 'dark' | 'light';
   pages: DashboardPage[];
   devices: FhemDevice[];
+  automations?: AutomationRule[];
 }
 
-export type ActiveWorkspaceTab = 'editor' | 'preview' | 'devices' | 'code';
+export type ActiveWorkspaceTab = 'editor' | 'preview' | 'automations' | 'devices' | 'code';
 
 export interface DragPayload {
   source: 'device' | 'widget-template' | 'canvas-widget';

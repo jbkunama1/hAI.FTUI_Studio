@@ -9,6 +9,7 @@ interface LeftSidebarProps {
   onQuickAddDevice: (device: FhemDevice) => void;
   onQuickAddWidget: (type: WidgetType) => void;
   onOpenImportDevices: () => void;
+  onOpenConfigAnalyzer: () => void;
 }
 
 function getDeviceSummary(device: FhemDevice): string {
@@ -55,6 +56,7 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
   onQuickAddDevice,
   onQuickAddWidget,
   onOpenImportDevices,
+  onOpenConfigAnalyzer,
 }) => {
   const [tab, setTab] = useState<'devices' | 'widgets'>('devices');
   const [search, setSearch] = useState('');
@@ -161,13 +163,23 @@ export const LeftSidebar: React.FC<LeftSidebarProps> = ({
       <div className="px-3.5 py-2 text-[11px] text-slate-500 dark:text-slate-400 border-b border-slate-100 dark:border-slate-800/60 flex items-center justify-between">
         <span>Per Drag & Drop ins Raster ziehen</span>
         {tab === 'devices' && (
-          <button
-            type="button"
-            onClick={onOpenImportDevices}
-            className="text-sky-600 dark:text-sky-400 hover:underline font-medium cursor-pointer whitespace-nowrap"
-          >
-            jsonlist2
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenConfigAnalyzer}
+              className="text-sky-600 dark:text-sky-400 hover:underline font-medium cursor-pointer whitespace-nowrap"
+            >
+              fhem.cfg
+            </button>
+            <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
+            <button
+              type="button"
+              onClick={onOpenImportDevices}
+              className="text-sky-600 dark:text-sky-400 hover:underline font-medium cursor-pointer whitespace-nowrap"
+            >
+              jsonlist2
+            </button>
+          </div>
         )}
       </div>
 

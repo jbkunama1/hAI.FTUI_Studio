@@ -1,29 +1,51 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Download, Upload } from 'lucide-react';
 import { DashboardPage, FtuiProject } from '../types/ftui';
+import {
+  generateAllFhemNotifiesCode,
+  generateFtui3AutomationsHtml,
+} from '../utils/automationExport';
 import { generateFtui3PageHtml, generateFullProjectFtui3Html } from '../utils/ftuiExport';
+
+export type CodeExportFormat =
+  | 'full-html'
+  | 'page-html'
+  | 'fhem-notify'
+  | 'ftui-automations'
+  | 'project-json';
 
 interface CodeExportViewProps {
   project: FtuiProject;
   activePage: DashboardPage;
+  initialFormat?: CodeExportFormat;
   onImportProjectJson: (project: FtuiProject) => void;
 }
 
 export const CodeExportView: React.FC<CodeExportViewProps> = ({
   project,
   activePage,
+  initialFormat = 'full-html',
   onImportProjectJson,
 }) => {
-  const [format, setFormat] = useState<'full-html' | 'page-html' | 'project-json'>('full-html');
+  const [format, setFormat] = useState<CodeExportFormat>(initialFormat);
   const [copied, setCopied] = useState(false);
   const [importError, setImportError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    setFormat(initialFormat);
+  }, [initialFormat]);
+
+  const automations = project.automations || [];
+
   const code = useMemo(() => {
     if (format === 'full-html') return generateFullProjectFtui3Html(project);
     if (format === 'page-html') return generateFtui3PageHtml(activePage, project.theme);
+    if (format === 'fhem-notify') return generateAllFhemNotifiesCode(automations);
+    if (format === 'ftui-automations')
+      return generateFtui3AutomationsHtml(automations, project.theme);
     return JSON.stringify(project, null, 2);
-  }, [format, project, activePage]);
+  }, [format, project, activePage, automations]);
 
   const filename = useMemo(() => {
     if (format === 'full-html') return 'index.html';
@@ -31,8 +53,17 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
       const slug = activePage.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
       return `ftui-${slug || 'seite'}.html`;
     }
+    if (format === 'fhem-notify') return 'fhem-automations.cfg';
+    if (format === 'ftui-automations') return 'ftui-automationen.html';
     return 'ftui-studio-projekt.json';
   }, [format, activePage.name]);
+
+  const formatLabel = useMemo(() => {
+    if (format === 'fhem-notify') return 'FHEM Notify-Definitionen';
+    if (format === 'ftui-automations') return 'FTUI3 Automations-Kacheln + Notify-Kommentar';
+    if (format === 'project-json') return 'FTUI Studio Projekt-JSON';
+    return 'FTUI3 Web Components';
+  }, [format]);
 
   const handleCopy = () => {
     navigator.clipboard.writeText(code).catch(() => {});
@@ -41,9 +72,13 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
   };
 
   const handleDownload = () => {
-    const blob = new Blob([code], {
-      type: format === 'project-json' ? 'application/json;charset=utf-8' : 'text/html;charset=utf-8',
-    });
+    const mime =
+      format === 'project-json'
+        ? 'application/json;charset=utf-8'
+        : format === 'fhem-notify'
+        ? 'text/plain;charset=utf-8'
+        : 'text/html;charset=utf-8';
+    const blob = new Blob([code], { type: mime });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -81,14 +116,15 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">
-              FTUI3 HTML & Projekt-Export
+              FTUI3 HTML, FHEM-Notify & Projekt-Export
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
               Fertiger FTUI3-Code für deinen FHEM-Server (z.B.{' '}
               <code className="font-mono text-xs text-slate-700 dark:text-slate-300">
                 /opt/fhem/www/ftui/index.html
               </code>
-              ) sowie JSON-Konfiguration für den späteren Server-Stack.
+              ), fertige FHEM-<code className="font-mono text-xs text-slate-700 dark:text-slate-300">notify</code>-Regeln
+              sowie JSON-Projekt-Backups.
             </p>
           </div>
 
@@ -131,7 +167,7 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
 
         {/* Output Format Switcher */}
         <div className="flex items-center justify-between flex-wrap gap-3">
-          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 dark:bg-slate-900 overflow-x-auto max-w-full">
             <button
               type="button"
               onClick={() => setFormat('full-html')}
@@ -141,7 +177,7 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              Alle Seiten (FTUI3 index.html)
+              Alle Seiten (FTUI3)
             </button>
             <button
               type="button"
@@ -156,6 +192,28 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setFormat('fhem-notify')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                format === 'fhem-notify'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              FHEM notify ({automations.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormat('ftui-automations')}
+              className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                format === 'ftui-automations'
+                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              FTUI3 Automationen
+            </button>
+            <button
+              type="button"
               onClick={() => setFormat('project-json')}
               className={`px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                 format === 'project-json'
@@ -163,7 +221,7 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              Builder-Projekt (.json)
+              Projekt (.json)
             </button>
           </div>
 
@@ -176,7 +234,7 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
         <div className="rounded-2xl border border-slate-800 bg-[#0D111A] overflow-hidden shadow-sm">
           <div className="px-4 py-2.5 border-b border-slate-800/90 flex items-center justify-between text-xs text-slate-400 font-mono">
             <span>{filename}</span>
-            <span>FTUI3 Web Components</span>
+            <span>{formatLabel}</span>
           </div>
           <pre className="p-5 overflow-x-auto text-xs leading-relaxed font-mono text-slate-200 max-h-[68vh]">
             <code>{code}</code>
