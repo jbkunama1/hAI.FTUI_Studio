@@ -18,6 +18,7 @@ export interface CustomAiProviderConfig {
   model: string;
   apiKey: string;
   useServerProxy: boolean;
+  rememberApiKey: boolean;
 }
 
 export interface CustomProviderPreset {
@@ -26,6 +27,7 @@ export interface CustomProviderPreset {
   baseUrl: string;
   defaultModel: string;
   requiresKey: boolean;
+  defaultUseProxy: boolean;
 }
 
 export const CUSTOM_AI_PRESETS: CustomProviderPreset[] = [
@@ -35,6 +37,7 @@ export const CUSTOM_AI_PRESETS: CustomProviderPreset[] = [
     baseUrl: 'https://api.openai.com/v1',
     defaultModel: 'gpt-4o-mini',
     requiresKey: true,
+    defaultUseProxy: true,
   },
   {
     id: 'openrouter',
@@ -42,6 +45,23 @@ export const CUSTOM_AI_PRESETS: CustomProviderPreset[] = [
     baseUrl: 'https://openrouter.ai/api/v1',
     defaultModel: 'openai/gpt-4o-mini',
     requiresKey: true,
+    defaultUseProxy: true,
+  },
+  {
+    id: 'gemini-openai',
+    label: 'Gemini API',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.5-flash',
+    requiresKey: true,
+    defaultUseProxy: true,
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    defaultModel: 'deepseek-chat',
+    requiresKey: true,
+    defaultUseProxy: true,
   },
   {
     id: 'groq',
@@ -49,6 +69,7 @@ export const CUSTOM_AI_PRESETS: CustomProviderPreset[] = [
     baseUrl: 'https://api.groq.com/openai/v1',
     defaultModel: 'llama-3.3-70b-versatile',
     requiresKey: true,
+    defaultUseProxy: true,
   },
   {
     id: 'mistral',
@@ -56,6 +77,7 @@ export const CUSTOM_AI_PRESETS: CustomProviderPreset[] = [
     baseUrl: 'https://api.mistral.ai/v1',
     defaultModel: 'mistral-small-latest',
     requiresKey: true,
+    defaultUseProxy: true,
   },
   {
     id: 'ollama',
@@ -63,13 +85,15 @@ export const CUSTOM_AI_PRESETS: CustomProviderPreset[] = [
     baseUrl: 'http://localhost:11434/v1',
     defaultModel: 'llama3.2',
     requiresKey: false,
+    defaultUseProxy: false,
   },
   {
     id: 'custom',
-    label: 'Benutzerdefiniert',
+    label: 'Eigene URL',
     baseUrl: '',
     defaultModel: '',
     requiresKey: true,
+    defaultUseProxy: true,
   },
 ];
 
@@ -264,9 +288,10 @@ export interface GeneratedPageResult {
 }
 
 export function extractJsonObject(rawText: string): Record<string, unknown> {
-  const trimmed = rawText.trim();
-  const fencedMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fencedMatch ? fencedMatch[1].trim() : trimmed;
+  // Strip <think>...</think> reasoning blocks produced by DeepSeek-R1 / Qwen3 / etc.
+  const withoutThink = rawText.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+  const fencedMatch = withoutThink.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fencedMatch ? fencedMatch[1].trim() : withoutThink;
 
   const firstBrace = candidate.indexOf('{');
   const lastBrace = candidate.lastIndexOf('}');
@@ -274,7 +299,14 @@ export function extractJsonObject(rawText: string): Record<string, unknown> {
     throw new Error('Die KI-Antwort enthielt kein gültiges JSON-Layout.');
   }
 
-  return JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
+  const jsonSlice = candidate.slice(firstBrace, lastBrace + 1);
+  try {
+    return JSON.parse(jsonSlice) as Record<string, unknown>;
+  } catch {
+    // Minor cleanup for trailing commas produced by some open-weight LLMs
+    const cleaned = jsonSlice.replace(/,\s*([}\]])/g, '$1');
+    return JSON.parse(cleaned) as Record<string, unknown>;
+  }
 }
 
 /**
@@ -571,10 +603,223 @@ function defaultUnitForReading(reading: string): string {
   return '';
 }
 
+function normalizeOpenAiBaseUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
+  if (trimmed.endsWith('/chat/completions')) {
+    return trimmed.slice(0, -'/chat/completions'.length);
+  }
+  if (trimmed.endsWith('/models')) {
+    return trimmed.slice(0, -'/models'.length);
+  }
+  try {
+    const parsed = new URL(trimmed);
+    // If user entered only the domain (e.g. https://api.openai.com or http://192.168.1.5:11434), append /v1
+    if (parsed.pathname === '' || parsed.pathname === '/') {
+      return `${trimmed}/v1`;
+    }
+  } catch {
+    // Keep as-is, caller will validate
+  }
+  return trimmed;
+}
+
 export function buildChatCompletionsUrl(baseUrl: string): string {
-  const clean = baseUrl.trim().replace(/\/+$/, '');
-  if (clean.endsWith('/chat/completions')) return clean;
-  return `${clean}/chat/completions`;
+  const normalized = normalizeOpenAiBaseUrl(baseUrl);
+  if (!normalized) return '';
+  return `${normalized}/chat/completions`;
+}
+
+export function buildModelsUrl(baseUrl: string): string {
+  const normalized = normalizeOpenAiBaseUrl(baseUrl);
+  if (!normalized) return '';
+  return `${normalized}/models`;
+}
+
+function isPublicHttpsUrl(urlStr: string): boolean {
+  try {
+    const u = new URL(urlStr);
+    if (u.protocol !== 'https:') return false;
+    const h = u.hostname.toLowerCase();
+    if (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h.endsWith('.local') ||
+      h.endsWith('.internal') ||
+      /^192\.168\./.test(h) ||
+      /^10\./.test(h) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export interface CustomAiConnectionTestResult {
+  ok: boolean;
+  message: string;
+  models: string[];
+  usedProxy: boolean;
+}
+
+export async function testCustomAiConnection(
+  customConfig: CustomAiProviderConfig
+): Promise<CustomAiConnectionTestResult> {
+  if (!customConfig.baseUrl.trim()) {
+    return {
+      ok: false,
+      message: 'Bitte gib zuerst eine API Basis-URL ein.',
+      models: [],
+      usedProxy: customConfig.useServerProxy,
+    };
+  }
+
+  const modelsEndpoint = buildModelsUrl(customConfig.baseUrl);
+  const chatEndpoint = buildChatCompletionsUrl(customConfig.baseUrl);
+  const canProxy = isPublicHttpsUrl(modelsEndpoint);
+  const shouldUseProxy = customConfig.useServerProxy && canProxy;
+
+  // 1. Try /models first (fast, zero token cost, returns real model list)
+  const tryModelsViaProxy = async (): Promise<string[]> => {
+    const res = await fetch('/api/ai/custom-models', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        endpoint: modelsEndpoint,
+        apiKey: customConfig.apiKey.trim(),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.error || `HTTP ${res.status} beim Modellabruf.`);
+    }
+    return Array.isArray(data.models) ? data.models : [];
+  };
+
+  const tryModelsDirect = async (): Promise<string[]> => {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (customConfig.apiKey.trim()) {
+      headers['Authorization'] = `Bearer ${customConfig.apiKey.trim()}`;
+    }
+    const res = await fetch(modelsEndpoint, {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(12000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = extractUpstreamError(data, res.status);
+      throw new Error(msg);
+    }
+    const rawList = Array.isArray((data as { data?: unknown[] })?.data)
+      ? (data as { data: Array<{ id?: string }> }).data
+      : Array.isArray(data)
+      ? (data as Array<{ id?: string }>)
+      : [];
+    return rawList
+      .map((m) => (typeof m?.id === 'string' ? m.id.trim() : ''))
+      .filter(Boolean)
+      .slice(0, 120);
+  };
+
+  try {
+    let models: string[];
+    let usedProxy = shouldUseProxy;
+    if (shouldUseProxy) {
+      models = await tryModelsViaProxy();
+    } else {
+      try {
+        models = await tryModelsDirect();
+      } catch (directErr) {
+        // Automatic CORS fallback for public HTTPS APIs
+        if (canProxy && directErr instanceof TypeError) {
+          models = await tryModelsViaProxy();
+          usedProxy = true;
+        } else {
+          throw directErr;
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      models,
+      usedProxy,
+      message:
+        models.length > 0
+          ? `Verbindung erfolgreich · ${models.length} Modelle verfügbar.`
+          : 'Verbindung zum Endpunkt erfolgreich.',
+    };
+  } catch (modelsErr) {
+    // Some OpenAI-compatible gateways don't implement GET /models — verify with a minimal chat ping if model is set
+    const errMsg = modelsErr instanceof Error ? modelsErr.message : String(modelsErr);
+    if (errMsg.includes('401') || errMsg.includes('403') || errMsg.includes('abgelehnt') || errMsg.includes('ungültig')) {
+      return { ok: false, message: errMsg, models: [], usedProxy: shouldUseProxy };
+    }
+
+    if (customConfig.model.trim()) {
+      try {
+        const pingPayload = {
+          model: customConfig.model.trim(),
+          messages: [{ role: 'user', content: 'Antworte nur mit OK.' }],
+          max_tokens: 8,
+        };
+        if (shouldUseProxy) {
+          const res = await fetch('/api/ai/custom-proxy', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              endpoint: chatEndpoint,
+              apiKey: customConfig.apiKey.trim(),
+              payload: pingPayload,
+            }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
+        } else {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (customConfig.apiKey.trim()) {
+            headers['Authorization'] = `Bearer ${customConfig.apiKey.trim()}`;
+          }
+          const res = await fetch(chatEndpoint, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(pingPayload),
+            signal: AbortSignal.timeout(15000),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(extractUpstreamError(data, res.status));
+        }
+
+        return {
+          ok: true,
+          models: [],
+          usedProxy: shouldUseProxy,
+          message: `Verbindung erfolgreich · Modell „${customConfig.model.trim()}“ antwortet.`,
+        };
+      } catch (pingErr) {
+        return {
+          ok: false,
+          models: [],
+          usedProxy: shouldUseProxy,
+          message:
+            pingErr instanceof Error
+              ? pingErr.message
+              : 'Verbindung zum KI-Anbieter fehlgeschlagen.',
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      models: [],
+      usedProxy: shouldUseProxy,
+      message: errMsg || 'Verbindung zum KI-Anbieter fehlgeschlagen.',
+    };
+  }
 }
 
 export async function requestAiPageGeneration(params: {
@@ -607,24 +852,29 @@ export async function requestAiPageGeneration(params: {
   }
 
   // Custom OpenAI-compatible provider (BYOK)
-  const endpoint = buildChatCompletionsUrl(customConfig.baseUrl);
   if (!customConfig.baseUrl.trim()) {
     throw new Error('Bitte gib eine API Basis-URL für deinen KI-Anbieter ein.');
   }
   if (!customConfig.model.trim()) {
-    throw new Error('Bitte gib einen Modellnamen ein (z.B. gpt-4o-mini oder llama3.2).');
+    throw new Error('Bitte gib einen Modellnamen ein (z. B. gpt-4o-mini, deepseek-chat oder llama3.2).');
   }
 
-  const requestBody = {
-    model: customConfig.model.trim(),
+  const endpoint = buildChatCompletionsUrl(customConfig.baseUrl);
+  const modelName = customConfig.model.trim();
+  const isReasoningModel = /^(o1|o3|o4|gpt-5|deepseek-reasoner)/i.test(modelName);
+
+  const requestBody: Record<string, unknown> = {
+    model: modelName,
     messages: [
       { role: 'system', content: systemPrompt },
       { role: 'user', content: prompt },
     ],
-    temperature: 0.2,
   };
+  if (!isReasoningModel) {
+    requestBody.temperature = 0.2;
+  }
 
-  if (customConfig.useServerProxy) {
+  const callViaProxy = async (): Promise<GeneratedPageResult> => {
     const res = await fetch('/api/ai/custom-proxy', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -640,9 +890,14 @@ export async function requestAiPageGeneration(params: {
     }
     const content = extractOpenAiContent(data);
     return normalizeAiPageResponse(extractJsonObject(content), devices);
+  };
+
+  const canProxy = isPublicHttpsUrl(endpoint);
+  if (customConfig.useServerProxy && canProxy) {
+    return callViaProxy();
   }
 
-  // Direct browser fetch (ideal for OpenAI, OpenRouter, Groq, Mistral, local Ollama)
+  // Direct browser fetch (for local Ollama / LAN LLMs or when proxy disabled)
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -656,38 +911,72 @@ export async function requestAiPageGeneration(params: {
       method: 'POST',
       headers,
       body: JSON.stringify(requestBody),
+      signal: AbortSignal.timeout(60000),
     });
   } catch {
+    // Auto-fallback to hardened server proxy if a public HTTPS API failed due to browser CORS
+    if (canProxy) {
+      return callViaProxy();
+    }
     throw new Error(
-      'Verbindung zum KI-Anbieter fehlgeschlagen (möglicherweise CORS-Blockade oder Endpunkt nicht erreichbar). Für öffentliche HTTPS-APIs kannst du unten „Über Server-Proxy“ aktivieren.'
+      'Verbindung zum lokalen KI-Endpunkt fehlgeschlagen. Prüfe URL, Port und ob CORS (z. B. OLLAMA_ORIGINS=*) freigegeben ist.'
     );
   }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const upstreamMsg =
-      (data as { error?: { message?: string } | string })?.error &&
-      typeof (data as { error?: { message?: string } | string }).error === 'object'
-        ? ((data as { error: { message?: string } }).error.message ?? '')
-        : typeof (data as { error?: string }).error === 'string'
-        ? (data as { error: string }).error
-        : '';
-    throw new Error(upstreamMsg || `KI-Anbieter meldete HTTP ${res.status}.`);
+    throw new Error(extractUpstreamError(data, res.status));
   }
 
   const content = extractOpenAiContent(data);
   return normalizeAiPageResponse(extractJsonObject(content), devices);
 }
 
+function extractUpstreamError(data: unknown, status: number): string {
+  const errField = (data as { error?: { message?: string } | string; message?: string })?.error;
+  if (typeof errField === 'object' && errField?.message) return errField.message;
+  if (typeof errField === 'string' && errField.trim()) return errField;
+  if (typeof (data as { message?: string })?.message === 'string') {
+    return (data as { message: string }).message;
+  }
+  if (status === 401 || status === 403) {
+    return 'API-Key wurde vom KI-Anbieter abgelehnt (HTTP 401/403). Bitte Key prüfen.';
+  }
+  if (status === 404) {
+    return 'API-Endpunkt oder Modell nicht gefunden (HTTP 404). Bitte Basis-URL und Modell prüfen.';
+  }
+  return `KI-Anbieter meldete HTTP ${status}.`;
+}
+
 function extractOpenAiContent(data: unknown): string {
   const obj = data as {
-    choices?: Array<{ message?: { content?: string } }>;
+    choices?: Array<{
+      message?: {
+        content?: string | Array<{ type?: string; text?: string }>;
+      };
+      text?: string;
+    }>;
     message?: { content?: string };
     text?: string;
   };
-  const content = obj?.choices?.[0]?.message?.content ?? obj?.message?.content ?? obj?.text;
-  if (typeof content !== 'string' || !content.trim()) {
-    throw new Error('Die Antwort des KI-Anbieters enthielt keinen Textinhalt.');
+
+  const rawContent =
+    obj?.choices?.[0]?.message?.content ??
+    obj?.choices?.[0]?.text ??
+    obj?.message?.content ??
+    obj?.text;
+
+  if (typeof rawContent === 'string' && rawContent.trim()) {
+    return rawContent;
   }
-  return content;
+
+  if (Array.isArray(rawContent)) {
+    const joined = rawContent
+      .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+      .join('\n')
+      .trim();
+    if (joined) return joined;
+  }
+
+  throw new Error('Die Antwort des KI-Anbieters enthielt keinen Textinhalt.');
 }

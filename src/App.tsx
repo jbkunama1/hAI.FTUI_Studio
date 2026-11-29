@@ -95,33 +95,45 @@ function loadFhemConnectionPrefs(): Omit<FhemConnectionConfig, 'password' | 'liv
 }
 
 function loadAiPrefs(): {
+  hasSavedPrefs: boolean;
   mode: AiProviderMode;
   presetId: string;
   baseUrl: string;
   model: string;
+  apiKey: string;
   useServerProxy: boolean;
+  rememberApiKey: boolean;
 } {
   try {
     const raw = localStorage.getItem(AI_PREFS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      const rememberApiKey =
+        typeof parsed.rememberApiKey === 'boolean' ? parsed.rememberApiKey : true;
       return {
+        hasSavedPrefs: true,
         mode: parsed.mode === 'custom' ? 'custom' : 'builtin',
         presetId: typeof parsed.presetId === 'string' ? parsed.presetId : 'openai',
         baseUrl: typeof parsed.baseUrl === 'string' ? parsed.baseUrl : 'https://api.openai.com/v1',
         model: typeof parsed.model === 'string' ? parsed.model : 'gpt-4o-mini',
-        useServerProxy: Boolean(parsed.useServerProxy),
+        apiKey: rememberApiKey && typeof parsed.apiKey === 'string' ? parsed.apiKey : '',
+        useServerProxy:
+          typeof parsed.useServerProxy === 'boolean' ? parsed.useServerProxy : true,
+        rememberApiKey,
       };
     }
   } catch {
     // Ignore
   }
   return {
-    mode: 'builtin',
+    hasSavedPrefs: false,
+    mode: 'custom',
     presetId: 'openai',
     baseUrl: 'https://api.openai.com/v1',
     model: 'gpt-4o-mini',
-    useServerProxy: false,
+    apiKey: '',
+    useServerProxy: true,
+    rememberApiKey: true,
   };
 }
 
@@ -199,13 +211,15 @@ export default function App() {
   const [configModalInitialMode, setConfigModalInitialMode] = useState<'paste' | 'existing'>('paste');
   const [initialAiPrefs] = useState(loadAiPrefs);
   const [aiProviderMode, setAiProviderMode] = useState<AiProviderMode>(initialAiPrefs.mode);
-  // API key is held strictly in React session memory and never persisted to localStorage
+  const [builtinAiAvailable, setBuiltinAiAvailable] = useState<boolean | null>(null);
+  const [serverCustomLlmConfigured, setServerCustomLlmConfigured] = useState(false);
   const [customAiConfig, setCustomAiConfig] = useState<CustomAiProviderConfig>({
     presetId: initialAiPrefs.presetId,
     baseUrl: initialAiPrefs.baseUrl,
     model: initialAiPrefs.model,
-    apiKey: '',
+    apiKey: initialAiPrefs.apiKey,
     useServerProxy: initialAiPrefs.useServerProxy,
+    rememberApiKey: initialAiPrefs.rememberApiKey,
   });
   const [initialFhemPrefs] = useState(loadFhemConnectionPrefs);
   // FHEM password stays strictly in React session memory and is never persisted
@@ -268,29 +282,69 @@ export default function App() {
     fhemConfig.filterSpec,
   ]);
 
-  // Persist non-secret AI provider preferences (never the API key)
+  // Check server AI status once on mount (detects optional GEMINI_API_KEY or CUSTOM_LLM_* env vars)
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        AI_PREFS_KEY,
-        JSON.stringify({
-          mode: aiProviderMode,
-          presetId: customAiConfig.presetId,
-          baseUrl: customAiConfig.baseUrl,
-          model: customAiConfig.model,
-          useServerProxy: customAiConfig.useServerProxy,
-        })
-      );
-    } catch {
-      // Ignore quota errors
-    }
-  }, [
-    aiProviderMode,
-    customAiConfig.presetId,
-    customAiConfig.baseUrl,
-    customAiConfig.model,
-    customAiConfig.useServerProxy,
-  ]);
+    let active = true;
+    fetch('/api/ai/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((status) => {
+        if (!active || !status) return;
+        const hasBuiltin = Boolean(status.builtinAvailable);
+        const hasServerCustom = Boolean(status.serverCustomLlmConfigured);
+        setBuiltinAiAvailable(hasBuiltin);
+        setServerCustomLlmConfigured(hasServerCustom);
+
+        if (!initialAiPrefs.hasSavedPrefs) {
+          if (hasServerCustom && status.serverCustomLlmBaseUrl) {
+            setAiProviderMode('custom');
+            setCustomAiConfig((prev) => ({
+              ...prev,
+              presetId: 'custom',
+              baseUrl: status.serverCustomLlmBaseUrl || prev.baseUrl,
+              model: status.serverCustomLlmModel || prev.model,
+              useServerProxy: true,
+            }));
+          } else if (hasBuiltin) {
+            setAiProviderMode('builtin');
+          } else {
+            setAiProviderMode('custom');
+          }
+        }
+      })
+      .catch(() => {
+        if (active) setBuiltinAiAvailable(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialAiPrefs.hasSavedPrefs]);
+
+  // Persist user AI provider settings (including API key locally in browser when rememberApiKey is enabled)
+  const persistAiConfigToStorage = useCallback(
+    (mode: AiProviderMode, cfg: CustomAiProviderConfig) => {
+      try {
+        localStorage.setItem(
+          AI_PREFS_KEY,
+          JSON.stringify({
+            mode,
+            presetId: cfg.presetId,
+            baseUrl: cfg.baseUrl,
+            model: cfg.model,
+            apiKey: cfg.rememberApiKey ? cfg.apiKey : '',
+            useServerProxy: cfg.useServerProxy,
+            rememberApiKey: cfg.rememberApiKey,
+          })
+        );
+      } catch {
+        // Ignore quota errors
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    persistAiConfigToStorage(aiProviderMode, customAiConfig);
+  }, [aiProviderMode, customAiConfig, persistAiConfigToStorage]);
 
   // Sync theme with <html class="dark">
   useEffect(() => {
@@ -1587,11 +1641,27 @@ export default function App() {
         devices={project.devices}
         activePage={activePage}
         providerMode={aiProviderMode}
+        builtinAvailable={builtinAiAvailable}
+        serverCustomLlmConfigured={serverCustomLlmConfigured}
         onProviderModeChange={setAiProviderMode}
         customConfig={customAiConfig}
         onCustomConfigChange={(patch) =>
           setCustomAiConfig((prev) => ({ ...prev, ...patch }))
         }
+        onSaveCustomConfig={() => {
+          persistAiConfigToStorage(aiProviderMode, customAiConfig);
+          showToast(
+            customAiConfig.rememberApiKey
+              ? 'LLM-Einstellungen inkl. API-Key gespeichert'
+              : 'LLM-Einstellungen gespeichert (Key nur für diese Sitzung)'
+          );
+        }}
+        onClearApiKey={() => {
+          const cleared = { ...customAiConfig, apiKey: '' };
+          setCustomAiConfig(cleared);
+          persistAiConfigToStorage(aiProviderMode, cleared);
+          showToast('Gespeicherter API-Key gelöscht');
+        }}
         onApplyGeneratedPage={handleApplyGeneratedPage}
       />
 

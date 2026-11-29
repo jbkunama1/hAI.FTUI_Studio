@@ -1,13 +1,19 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   Bot,
+  Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Eye,
   EyeOff,
   Loader2,
+  PlugZap,
+  Save,
   Send,
   Settings2,
+  Trash2,
   X,
 } from 'lucide-react';
 import { DashboardPage, FhemDevice } from '../types/ftui';
@@ -17,6 +23,7 @@ import {
   CustomAiProviderConfig,
   GeneratedPageResult,
   requestAiPageGeneration,
+  testCustomAiConnection,
 } from '../utils/aiPageBuilder';
 
 interface ChatMessage {
@@ -32,9 +39,13 @@ interface AiAssistantDrawerProps {
   devices: FhemDevice[];
   activePage: DashboardPage;
   providerMode: AiProviderMode;
+  builtinAvailable: boolean | null;
+  serverCustomLlmConfigured: boolean;
   onProviderModeChange: (mode: AiProviderMode) => void;
   customConfig: CustomAiProviderConfig;
   onCustomConfigChange: (patch: Partial<CustomAiProviderConfig>) => void;
+  onSaveCustomConfig: () => void;
+  onClearApiKey: () => void;
   onApplyGeneratedPage: (result: GeneratedPageResult, target: 'new-page' | 'replace-current') => void;
 }
 
@@ -51,16 +62,28 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
   devices,
   activePage,
   providerMode,
+  builtinAvailable,
+  serverCustomLlmConfigured,
   onProviderModeChange,
   customConfig,
   onCustomConfigChange,
+  onSaveCustomConfig,
+  onClearApiKey,
   onApplyGeneratedPage,
 }) => {
   const [prompt, setPrompt] = useState('');
   const [targetMode, setTargetMode] = useState<'new-page' | 'replace-current'>('new-page');
-  const [showSettings, setShowSettings] = useState(providerMode === 'custom');
+  const [showSettings, setShowSettings] = useState(
+    () =>
+      providerMode === 'custom' &&
+      (!customConfig.baseUrl.trim() || !customConfig.model.trim() || (!customConfig.apiKey.trim() && customConfig.presetId !== 'ollama' && !serverCustomLlmConfigured))
+  );
   const [showApiKey, setShowApiKey] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [savedFeedback, setSavedFeedback] = useState(false);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       id: 'welcome',
@@ -69,16 +92,62 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
     },
   ]);
 
+  // Keep settings open automatically if custom provider isn't fully configured yet
+  useEffect(() => {
+    if (!open) return;
+    if (
+      providerMode === 'custom' &&
+      (!customConfig.baseUrl.trim() || !customConfig.model.trim())
+    ) {
+      setShowSettings(true);
+    }
+  }, [open, providerMode, customConfig.baseUrl, customConfig.model]);
+
   if (!open) return null;
 
   const handleSelectPreset = (presetId: string) => {
     const preset = CUSTOM_AI_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
+    setTestResult(null);
+    setAvailableModels([]);
     onCustomConfigChange({
       presetId: preset.id,
       baseUrl: preset.baseUrl || customConfig.baseUrl,
       model: preset.defaultModel || customConfig.model,
+      useServerProxy: preset.defaultUseProxy,
     });
+  };
+
+  const handleTestConnection = async () => {
+    if (testing) return;
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await testCustomAiConnection(customConfig);
+      setTestResult({ ok: res.ok, message: res.message });
+      if (res.models.length > 0) {
+        setAvailableModels(res.models);
+        if (!customConfig.model.trim()) {
+          onCustomConfigChange({ model: res.models[0] });
+        }
+      }
+      if (res.ok && res.usedProxy !== customConfig.useServerProxy) {
+        onCustomConfigChange({ useServerProxy: res.usedProxy });
+      }
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Verbindungstest fehlgeschlagen.',
+      });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleExplicitSave = () => {
+    onSaveCustomConfig();
+    setSavedFeedback(true);
+    window.setTimeout(() => setSavedFeedback(false), 1800);
   };
 
   const handleSubmit = async (e?: React.FormEvent, overridePrompt?: string) => {
@@ -128,22 +197,49 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
           text: message,
         },
       ]);
+      // Open settings if the error is clearly about missing URL/Model/Key
+      if (
+        providerMode === 'custom' &&
+        (message.includes('API-Key') ||
+          message.includes('Basis-URL') ||
+          message.includes('Modell') ||
+          message.includes('401') ||
+          message.includes('403'))
+      ) {
+        setShowSettings(true);
+      }
     } finally {
       setLoading(false);
     }
   };
 
+  const hasKeyOrLocal =
+    Boolean(customConfig.apiKey.trim()) ||
+    customConfig.presetId === 'ollama' ||
+    serverCustomLlmConfigured;
+
   const activeProviderLabel =
     providerMode === 'builtin'
-      ? 'Integrierte KI (sofort bereit)'
+      ? builtinAvailable === false
+        ? 'Integrierte KI (kein Key im Server)'
+        : 'Integrierte KI (Gemini)'
       : customConfig.model
-      ? `${customConfig.model} · Eigener Anbieter`
-      : 'Eigener KI-Anbieter (konfigurieren)';
+      ? `${customConfig.model} · ${
+          hasKeyOrLocal
+            ? customConfig.rememberApiKey && customConfig.apiKey.trim()
+              ? 'Gespeichert'
+              : 'Bereit'
+            : 'Key fehlt'
+        }`
+      : 'Eigener LLM-Anbieter (konfigurieren)';
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[2px]" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[2px]"
+      onClick={onClose}
+    >
       <aside
-        className="w-full max-w-[440px] h-full bg-white dark:bg-[#111621] border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[460px] h-full bg-white dark:bg-[#111621] border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -156,7 +252,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
               <h2 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                 FTUI KI-Assistent
               </h2>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate tabular-nums">
                 {devices.length} FHEM-Geräte verfügbar
               </p>
             </div>
@@ -191,9 +287,20 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
           </button>
 
           {showSettings && (
-            <div className="px-5 pb-4 pt-1 space-y-3 border-t border-slate-200/70 dark:border-slate-800/70">
-              {/* Builtin vs Custom Provider Toggle */}
+            <div className="px-5 pb-4 pt-2 space-y-3 border-t border-slate-200/70 dark:border-slate-800/70 max-h-[58vh] overflow-y-auto">
+              {/* Custom LLM vs Built-in Toggle */}
               <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-slate-900">
+                <button
+                  type="button"
+                  onClick={() => onProviderModeChange('custom')}
+                  className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    providerMode === 'custom'
+                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  Eigener LLM-Anbieter
+                </button>
                 <button
                   type="button"
                   onClick={() => onProviderModeChange('builtin')}
@@ -205,26 +312,25 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
                 >
                   Integrierte KI
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onProviderModeChange('custom')}
-                  className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    providerMode === 'custom'
-                      ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                  }`}
-                >
-                  Eigener Anbieter
-                </button>
               </div>
 
               {providerMode === 'builtin' ? (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                  Nutzt den serverseitigen Standard-Endpunkt ohne eigene Konfiguration. Wechsle auf{' '}
-                  <strong className="text-slate-700 dark:text-slate-200">Eigener Anbieter</strong>, um
-                  deine eigene URL, dein Modell und deinen API-Key (z. B. OpenAI, OpenRouter, Mistral,
-                  Groq oder Ollama) einzutragen.
-                </p>
+                <div className="space-y-2.5">
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {builtinAvailable === false
+                      ? 'Im Server ist aktuell kein GEMINI_API_KEY hinterlegt. Wechsle auf „Eigener LLM-Anbieter“, um deine eigene API-URL, dein Modell und deinen API-Key dauerhaft einzutragen.'
+                      : 'Nutzt den serverseitigen Gemini-Endpunkt über GEMINI_API_KEY ohne eigene Browser-Konfiguration.'}
+                  </p>
+                  {builtinAvailable === false && (
+                    <button
+                      type="button"
+                      onClick={() => onProviderModeChange('custom')}
+                      className="h-8 px-3 rounded-lg text-xs font-semibold bg-sky-600 hover:bg-sky-500 text-white transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Auf eigenen LLM wechseln
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="space-y-2.5">
                   {/* Provider Presets */}
@@ -245,6 +351,7 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
                     ))}
                   </div>
 
+                  {/* Base URL */}
                   <div>
                     <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                       API Basis-URL (OpenAI-kompatibel)
@@ -252,37 +359,57 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
                     <input
                       type="url"
                       value={customConfig.baseUrl}
-                      onChange={(e) =>
-                        onCustomConfigChange({ baseUrl: e.target.value, presetId: 'custom' })
-                      }
+                      onChange={(e) => {
+                        setTestResult(null);
+                        onCustomConfigChange({ baseUrl: e.target.value, presetId: 'custom' });
+                      }}
                       placeholder="https://api.openai.com/v1"
                       className="w-full h-8 px-2.5 text-xs font-mono rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2">
+                  {/* Model + API Key */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                         Modell
                       </label>
                       <input
                         type="text"
+                        list="ftui-custom-ai-models"
                         value={customConfig.model}
-                        onChange={(e) => onCustomConfigChange({ model: e.target.value })}
+                        onChange={(e) => {
+                          setTestResult(null);
+                          onCustomConfigChange({ model: e.target.value });
+                        }}
                         placeholder="gpt-4o-mini"
                         className="w-full h-8 px-2.5 text-xs font-mono rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
                       />
+                      {availableModels.length > 0 && (
+                        <datalist id="ftui-custom-ai-models">
+                          {availableModels.map((m) => (
+                            <option key={m} value={m} />
+                          ))}
+                        </datalist>
+                      )}
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                        API-Key (optional für lokal)
+                        API-Key {customConfig.presetId === 'ollama' ? '(optional)' : ''}
                       </label>
                       <div className="relative">
                         <input
                           type={showApiKey ? 'text' : 'password'}
                           value={customConfig.apiKey}
-                          onChange={(e) => onCustomConfigChange({ apiKey: e.target.value })}
-                          placeholder="sk-..."
+                          onChange={(e) => {
+                            setTestResult(null);
+                            onCustomConfigChange({ apiKey: e.target.value });
+                          }}
+                          placeholder={
+                            serverCustomLlmConfigured
+                              ? 'Im Server (.env) hinterlegt'
+                              : 'sk-...'
+                          }
                           autoComplete="off"
                           className="w-full h-8 pl-2.5 pr-8 text-xs font-mono rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
                         />
@@ -292,24 +419,137 @@ export const AiAssistantDrawer: React.FC<AiAssistantDrawerProps> = ({
                           aria-label={showApiKey ? 'API-Key verbergen' : 'API-Key anzeigen'}
                           className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
                         >
-                          {showApiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          {showApiKey ? (
+                            <EyeOff className="w-3.5 h-3.5" />
+                          ) : (
+                            <Eye className="w-3.5 h-3.5" />
+                          )}
                         </button>
                       </div>
                     </div>
                   </div>
 
-                  <label className="flex items-start gap-2 text-[11px] text-slate-500 dark:text-slate-400 cursor-pointer pt-0.5">
-                    <input
-                      type="checkbox"
-                      checked={customConfig.useServerProxy}
-                      onChange={(e) => onCustomConfigChange({ useServerProxy: e.target.checked })}
-                      className="mt-0.5 accent-sky-500"
-                    />
-                    <span>
-                      Über Server-Proxy senden (für öffentliche HTTPS-APIs ohne Browser-CORS; dein
-                      Key bleibt nur im Arbeitsspeicher dieser Sitzung).
-                    </span>
-                  </label>
+                  {/* Quick model dropdown if models were fetched via test */}
+                  {availableModels.length > 0 && (
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1 tabular-nums">
+                        Verfügbare Modelle vom Anbieter ({availableModels.length})
+                      </label>
+                      <select
+                        value={availableModels.includes(customConfig.model) ? customConfig.model : ''}
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            onCustomConfigChange({ model: e.target.value });
+                          }
+                        }}
+                        className="w-full h-8 px-2.5 text-xs font-mono rounded-lg bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:border-sky-500"
+                      >
+                        <option value="">Modell aus Liste wählen...</option>
+                        {availableModels.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  {/* Persistence & Proxy Checkboxes */}
+                  <div className="space-y-1.5 pt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={customConfig.rememberApiKey}
+                        onChange={(e) =>
+                          onCustomConfigChange({ rememberApiKey: e.target.checked })
+                        }
+                        className="mt-0.5 accent-sky-500"
+                      />
+                      <span>
+                        URL, Modell &amp; API-Key dauerhaft in diesem Browser speichern
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={customConfig.useServerProxy}
+                        onChange={(e) =>
+                          onCustomConfigChange({ useServerProxy: e.target.checked })
+                        }
+                        className="mt-0.5 accent-sky-500"
+                      />
+                      <span>
+                        Über Server-Proxy senden (verhindert CORS-Fehler bei Cloud-APIs; für lokales Ollama deaktivieren)
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* Test / Save / Clear Actions */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleTestConnection}
+                        disabled={testing || !customConfig.baseUrl.trim()}
+                        className="h-8 px-2.5 rounded-lg text-[11px] font-medium inline-flex items-center gap-1.5 border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-sky-500 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {testing ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <PlugZap className="w-3.5 h-3.5 text-sky-500" />
+                        )}
+                        Verbindung testen
+                      </button>
+
+                      {customConfig.apiKey.trim() && (
+                        <button
+                          type="button"
+                          onClick={onClearApiKey}
+                          title="Gespeicherten API-Key löschen"
+                          className="h-8 px-2 rounded-lg text-[11px] font-medium inline-flex items-center gap-1 text-slate-500 hover:text-rose-500 hover:bg-rose-500/10 transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Key löschen
+                        </button>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleExplicitSave}
+                      className="h-8 px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1.5 bg-sky-600 hover:bg-sky-500 text-white transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      {savedFeedback ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          Gespeichert
+                        </>
+                      ) : (
+                        <>
+                          <Save className="w-3.5 h-3.5" />
+                          Speichern
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Connection Test Feedback */}
+                  {testResult && (
+                    <div
+                      className={`rounded-lg px-2.5 py-2 text-[11px] flex items-start gap-2 ${
+                        testResult.ok
+                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/25'
+                          : 'bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/25'
+                      }`}
+                    >
+                      {testResult.ok ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                      )}
+                      <span>{testResult.message}</span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

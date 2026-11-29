@@ -111,6 +111,19 @@ async function startServer() {
     res.json({ status: 'ok' });
   });
 
+  // AI provider availability check (never returns any API key)
+  app.get('/api/ai/status', (_req, res) => {
+    const serverCustomBaseUrl = (process.env.CUSTOM_LLM_BASE_URL || '').trim();
+    const serverCustomModel = (process.env.CUSTOM_LLM_MODEL || '').trim();
+    const serverCustomHasKey = Boolean((process.env.CUSTOM_LLM_API_KEY || '').trim());
+    res.json({
+      builtinAvailable: Boolean((process.env.GEMINI_API_KEY || '').trim()),
+      serverCustomLlmConfigured: Boolean(serverCustomBaseUrl && serverCustomHasKey),
+      serverCustomLlmBaseUrl: serverCustomBaseUrl || undefined,
+      serverCustomLlmModel: serverCustomModel || undefined,
+    });
+  });
+
   // 1. Built-in Server-Side Gemini Page Generator
   app.post('/api/ai/generate-page', async (req, res) => {
     try {
@@ -170,23 +183,117 @@ async function startServer() {
 
       const validatedUrl = await validatePublicHttpsBaseUrl(endpoint.trim(), '/chat/completions');
 
+      let resolvedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+      // Optional server-side env fallback strictly when target origin matches CUSTOM_LLM_BASE_URL
+      if (!resolvedKey && process.env.CUSTOM_LLM_API_KEY && process.env.CUSTOM_LLM_BASE_URL) {
+        try {
+          const envUrl = new URL(process.env.CUSTOM_LLM_BASE_URL.trim());
+          if (envUrl.origin === validatedUrl.origin) {
+            resolvedKey = process.env.CUSTOM_LLM_API_KEY.trim();
+          }
+        } catch {
+          // Ignore malformed env URL
+        }
+      }
+
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
+        'X-Title': 'FTUI Studio',
       };
-      if (typeof apiKey === 'string' && apiKey.trim()) {
-        headers['Authorization'] = `Bearer ${apiKey.trim()}`;
+      if (resolvedKey) {
+        headers['Authorization'] = `Bearer ${resolvedKey}`;
+      }
+
+      const modelName = String(payload.model || '').trim();
+      const isReasoningModel = /^(o1|o3|o4|gpt-5|deepseek-reasoner)/i.test(modelName);
+      const upstreamBody: Record<string, unknown> = {
+        model: modelName,
+        messages: payload.messages,
+      };
+      if (!isReasoningModel && typeof payload.temperature === 'number') {
+        upstreamBody.temperature = payload.temperature;
+      }
+      if (typeof payload.max_tokens === 'number' && payload.max_tokens > 0) {
+        upstreamBody.max_tokens = Math.min(8192, Math.round(payload.max_tokens));
       }
 
       const upstream = await fetch(validatedUrl.toString(), {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          model: String(payload.model || ''),
-          messages: payload.messages,
-          temperature: typeof payload.temperature === 'number' ? payload.temperature : 0.2,
-        }),
+        body: JSON.stringify(upstreamBody),
         redirect: 'error',
-        signal: AbortSignal.timeout(45000),
+        signal: AbortSignal.timeout(60000),
+      });
+
+      const rawText = await upstream.text();
+      let data: unknown = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+
+      if (!upstream.ok) {
+        const errObj = (data as { error?: { message?: string } | string; message?: string })?.error;
+        const message =
+          typeof errObj === 'object' && errObj?.message
+            ? errObj.message
+            : typeof errObj === 'string'
+            ? errObj
+            : typeof (data as { message?: string })?.message === 'string'
+            ? (data as { message: string }).message
+            : upstream.status === 401 || upstream.status === 403
+            ? 'API-Key wurde vom KI-Anbieter abgelehnt (HTTP 401/403). Bitte Key und Berechtigungen prüfen.'
+            : upstream.status === 404
+            ? `Endpunkt oder Modell „${modelName}“ nicht gefunden (HTTP 404). Bitte Basis-URL und Modellnamen prüfen.`
+            : `KI-Anbieter antwortete mit Status ${upstream.status}.`;
+        res.status(upstream.status).json({ error: message });
+        return;
+      }
+
+      res.json(data);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Proxy-Anfrage fehlgeschlagen.';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  // 2b. Hardened Public HTTPS Proxy to list models & test custom OpenAI-compatible LLM credentials
+  app.post('/api/ai/custom-models', async (req, res) => {
+    try {
+      const { endpoint, apiKey } = req.body ?? {};
+      if (typeof endpoint !== 'string' || !endpoint.trim()) {
+        res.status(400).json({ error: 'Bitte eine API-URL angeben.' });
+        return;
+      }
+
+      const validatedUrl = await validatePublicHttpsBaseUrl(endpoint.trim(), '/models');
+
+      let resolvedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+      if (!resolvedKey && process.env.CUSTOM_LLM_API_KEY && process.env.CUSTOM_LLM_BASE_URL) {
+        try {
+          const envUrl = new URL(process.env.CUSTOM_LLM_BASE_URL.trim());
+          if (envUrl.origin === validatedUrl.origin) {
+            resolvedKey = process.env.CUSTOM_LLM_API_KEY.trim();
+          }
+        } catch {
+          // Ignore malformed env URL
+        }
+      }
+
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        'X-Title': 'FTUI Studio',
+      };
+      if (resolvedKey) {
+        headers['Authorization'] = `Bearer ${resolvedKey}`;
+      }
+
+      const upstream = await fetch(validatedUrl.toString(), {
+        method: 'GET',
+        headers,
+        redirect: 'error',
+        signal: AbortSignal.timeout(15000),
       });
 
       const data = await upstream.json().catch(() => ({}));
@@ -197,14 +304,27 @@ async function startServer() {
             ? errObj.message
             : typeof errObj === 'string'
             ? errObj
-            : `KI-Anbieter antwortete mit Status ${upstream.status}.`;
+            : upstream.status === 401 || upstream.status === 403
+            ? 'API-Key ungültig oder nicht autorisiert (HTTP 401/403).'
+            : `Modellabruf fehlgeschlagen (HTTP ${upstream.status}).`;
         res.status(upstream.status).json({ error: message });
         return;
       }
 
-      res.json(data);
+      const rawList = Array.isArray((data as { data?: unknown[] })?.data)
+        ? (data as { data: Array<{ id?: string }> }).data
+        : Array.isArray(data)
+        ? (data as Array<{ id?: string }>)
+        : [];
+
+      const models = rawList
+        .map((m) => (typeof m?.id === 'string' ? m.id.trim() : ''))
+        .filter(Boolean)
+        .slice(0, 120);
+
+      res.json({ models });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Proxy-Anfrage fehlgeschlagen.';
+      const msg = err instanceof Error ? err.message : 'Verbindungstest fehlgeschlagen.';
       res.status(400).json({ error: msg });
     }
   });
