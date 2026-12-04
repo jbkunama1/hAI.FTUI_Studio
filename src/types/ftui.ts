@@ -116,6 +116,17 @@ export interface DashboardPage {
 
 export type AutomationOperator = 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'contains';
 
+export type AutomationFhemModule = 'DOIF' | 'at' | 'notify';
+
+export type AtScheduleMode = 'daily' | 'once' | 'interval' | 'sunrise' | 'sunset';
+
+export interface AtScheduleConfig {
+  mode: AtScheduleMode;
+  time: string; // HH:MM or HH:MM:SS (e.g. "07:00:00" or interval "00:15:00")
+  astroOffsetMin?: number; // Offset in minutes for sunrise/sunset (e.g. -15, +30)
+  weekdays?: 'all' | 'workdays' | 'weekend';
+}
+
 export interface AutomationTrigger {
   deviceName: string;
   reading: string;
@@ -143,17 +154,30 @@ export interface AutomationRule {
   id: string;
   name: string;
   fhemName: string;
+  fhemModule?: AutomationFhemModule;
   description?: string;
   enabled: boolean;
   trigger: AutomationTrigger;
+  atSchedule?: AtScheduleConfig;
+  doifAlways?: boolean;
+  doifTimeRange?: string; // Optional DOIF time window, e.g. "07:00-22:00"
   conditions: AutomationCondition[];
   actions: AutomationAction[];
+  elseActions?: AutomationAction[]; // Optional DOELSE actions for DOIF
 }
+
+export type DashboardStyleId =
+  | 'lovelace'
+  | 'ftui-classic-wallboard'
+  | 'glass-architect'
+  | 'industrial-cockpit'
+  | 'nordic-minimal';
 
 export interface FtuiProject {
   version: 1;
   name: string;
   theme: 'dark' | 'light';
+  dashboardStyle?: DashboardStyleId;
   pages: DashboardPage[];
   devices: FhemDevice[];
   automations?: AutomationRule[];

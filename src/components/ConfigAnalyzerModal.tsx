@@ -356,7 +356,7 @@ export const ConfigAnalyzerModal: React.FC<ConfigAnalyzerModalProps> = ({
                     Konfiguration direkt einfügen (fhem.cfg oder jsonlist2)
                   </label>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Erkennt automatisch Räume, Aliase, Wettermodule (Weather, OpenWeatherMap, PROPLANTA), Dimmer vs. Schalter, Thermostate (Homematic/MAX!), Rollläden, Energie &amp; notify-Regeln.
+                    Erkennt automatisch Räume, Aliase, Wettermodule (Weather, OpenWeatherMap, PROPLANTA), Dimmer vs. Schalter, Thermostate (Homematic/MAX!), Rollläden, Energie sowie DOIF-, at- &amp; notify-Regeln.
                   </p>
                 </div>
                 <button
@@ -412,7 +412,7 @@ export const ConfigAnalyzerModal: React.FC<ConfigAnalyzerModalProps> = ({
                 {analysis.automations.length > 0 && (
                   <>
                     <span aria-hidden="true" className="text-slate-400">·</span>
-                    <span>{analysis.automations.length} notify-Regeln erkannt</span>
+                    <span>{analysis.automations.length} Automationen (DOIF/at) erkannt</span>
                   </>
                 )}
                 {analysis.skippedInfraCount > 0 && (
@@ -531,7 +531,7 @@ export const ConfigAnalyzerModal: React.FC<ConfigAnalyzerModalProps> = ({
                           className="accent-sky-500"
                         />
                         <span className="tabular-nums">
-                          {analysis.automations.length} erkannte <span className="font-mono">notify</span>-Regeln in Automationen übernehmen
+                          {analysis.automations.length} erkannte <span className="font-mono">DOIF / at</span>-Regeln in Automationen übernehmen
                         </span>
                       </label>
                     )}

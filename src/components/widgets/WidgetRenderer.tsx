@@ -23,12 +23,22 @@ import {
   Volume2,
   Wind,
 } from 'lucide-react';
-import { DashboardWidget, FhemDevice, WidgetAccent } from '../../types/ftui';
+import {
+  DashboardPage,
+  DashboardStyleId,
+  DashboardWidget,
+  FhemDevice,
+  WidgetAccent,
+} from '../../types/ftui';
 import { WidgetIcon } from '../WidgetIcons';
 
 interface WidgetRendererProps {
   widget: DashboardWidget;
   device?: FhemDevice;
+  dashboardStyle?: DashboardStyleId;
+  pages?: DashboardPage[];
+  activePageId?: string;
+  onSelectPage?: (pageId: string) => void;
   onCommand: (deviceName: string, reading: string, value: string | number) => void;
   onSceneTrigger: (widget: DashboardWidget) => void;
   isEditorMode: boolean;
@@ -109,6 +119,10 @@ function stopProp(e: React.SyntheticEvent) {
 export const WidgetRenderer: React.FC<WidgetRendererProps> = ({
   widget,
   device,
+  dashboardStyle = 'lovelace',
+  pages,
+  activePageId,
+  onSelectPage,
   onCommand,
   onSceneTrigger,
 }) => {
@@ -125,21 +139,57 @@ export const WidgetRenderer: React.FC<WidgetRendererProps> = ({
     case 'shutter':
       return <ShutterWidget widget={widget} device={device} accent={accent} onCommand={onCommand} />;
     case 'energy':
-      return <EnergyWidget widget={widget} device={device} accent={accent} onCommand={onCommand} />;
+      return (
+        <EnergyWidget
+          widget={widget}
+          device={device}
+          accent={accent}
+          dashboardStyle={dashboardStyle}
+          onCommand={onCommand}
+        />
+      );
     case 'contact':
-      return <ContactWidget widget={widget} device={device} onCommand={onCommand} />;
+      return (
+        <ContactWidget
+          widget={widget}
+          device={device}
+          dashboardStyle={dashboardStyle}
+          onCommand={onCommand}
+        />
+      );
     case 'weather':
-      return <WeatherWidget widget={widget} device={device} />;
+      return (
+        <WeatherWidget
+          widget={widget}
+          device={device}
+          dashboardStyle={dashboardStyle}
+        />
+      );
     case 'weather-display':
       return <WeatherDisplayWidget widget={widget} device={device} accent={accent} />;
     case 'clock':
-      return <ClockWidget widget={widget} />;
+      return (
+        <ClockWidget
+          widget={widget}
+          dashboardStyle={dashboardStyle}
+          pages={pages}
+          activePageId={activePageId}
+          onSelectPage={onSelectPage}
+        />
+      );
     case 'media':
       return <MediaWidget widget={widget} device={device} accent={accent} onCommand={onCommand} />;
     case 'chart':
       return <ChartWidget widget={widget} device={device} accent={accent} />;
     case 'scene':
-      return <SceneWidget widget={widget} accent={accent} onSceneTrigger={onSceneTrigger} />;
+      return (
+        <SceneWidget
+          widget={widget}
+          accent={accent}
+          dashboardStyle={dashboardStyle}
+          onSceneTrigger={onSceneTrigger}
+        />
+      );
     case 'sensor':
     default: {
       const val = readings[widget.reading] ?? '–';
@@ -149,6 +199,7 @@ export const WidgetRenderer: React.FC<WidgetRendererProps> = ({
           widget={widget}
           device={device}
           accent={accent}
+          dashboardStyle={dashboardStyle}
           primaryValue={val}
           secondaryValue={secVal}
         />
@@ -609,11 +660,13 @@ function EnergyWidget({
   widget,
   device,
   accent,
+  dashboardStyle,
   onCommand,
 }: {
   widget: DashboardWidget;
   device?: FhemDevice;
   accent: (typeof ACCENT_MAP)[WidgetAccent];
+  dashboardStyle: DashboardStyleId;
   onCommand: (d: string, r: string, v: string | number) => void;
 }) {
   const power = Number(device?.readings[widget.reading] ?? 0);
@@ -629,6 +682,36 @@ function EnergyWidget({
     onCommand(device.name, 'state', next);
     onCommand(device.name, widget.reading, next === 'off' ? 0 : 120);
   };
+
+  if (dashboardStyle === 'ftui-classic-wallboard') {
+    return (
+      <div className="h-full w-full p-3 flex flex-col items-center justify-around text-center overflow-hidden">
+        <div className="w-full flex flex-col items-center gap-2">
+          <div className="w-full rounded-2xl bg-[#333333] px-2.5 py-2 text-xs font-medium text-neutral-100 leading-tight">
+            {widget.title}
+          </div>
+          <div className="font-mono text-2xl font-medium tabular-nums text-[#C83B3B] leading-none">
+            {kwh !== undefined ? kwh : power}
+            <span className="text-xs font-normal ml-0.5">
+              {kwh !== undefined ? 'kWh' : widget.unit || 'W'}
+            </span>
+          </div>
+        </div>
+
+        {widget.rowSpan >= 2 && (
+          <div className="w-full flex flex-col items-center gap-2">
+            <div className="w-full rounded-2xl bg-[#333333] px-2.5 py-2 text-xs font-medium text-neutral-100 leading-tight">
+              {widget.subtitle || 'Leistung'}
+            </div>
+            <div className="font-mono text-xl font-medium tabular-nums text-amber-400 leading-none">
+              {power}
+              <span className="text-xs font-normal ml-0.5">{widget.unit || 'W'}</span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="h-full w-full p-4 flex flex-col justify-between">
@@ -691,19 +774,104 @@ function EnergyWidget({
 /* -------------------------------------------------------------------------- */
 /* 6. SENSOR WITH SPARKLINE                                                   */
 /* -------------------------------------------------------------------------- */
+function getWallboardValueTone(accent: WidgetAccent): string {
+  switch (accent) {
+    case 'amber':
+      return 'text-[#FF7A00]';
+    case 'sky':
+      return 'text-[#3B82F6]';
+    case 'emerald':
+      return 'text-[#22C55E]';
+    case 'rose':
+      return 'text-[#DC2626]';
+    case 'indigo':
+    case 'slate':
+    default:
+      return 'text-[#FACC15]';
+  }
+}
+
+function getSecondaryWallboardUnit(reading?: string): string {
+  if (!reading) return '';
+  const r = reading.toLowerCase();
+  if (r.includes('humid')) return '%';
+  if (r.includes('wind')) return ' km/h';
+  if (r.includes('energy')) return ' kWh';
+  if (r.includes('press')) return ' hPa';
+  return '';
+}
+
 function SensorWidget({
   widget,
   device,
   accent,
+  dashboardStyle,
   primaryValue,
   secondaryValue,
 }: {
   widget: DashboardWidget;
   device?: FhemDevice;
   accent: (typeof ACCENT_MAP)[WidgetAccent];
+  dashboardStyle: DashboardStyleId;
   primaryValue: string | number;
   secondaryValue?: string | number;
 }) {
+  if (dashboardStyle === 'ftui-classic-wallboard') {
+    const primaryTone = getWallboardValueTone(widget.accent);
+    const secondaryTone =
+      widget.secondaryReading?.toLowerCase().includes('humid')
+        ? 'text-[#3B82F6]'
+        : widget.secondaryReading?.toLowerCase().includes('wind')
+        ? 'text-[#A3A31C]'
+        : 'text-[#22C55E]';
+    const isHeroBig = widget.colSpan >= 2 && widget.rowSpan >= 2 && secondaryValue === undefined;
+
+    if (isHeroBig) {
+      return (
+        <div className="h-full w-full p-4 flex flex-col items-center justify-between text-center overflow-hidden">
+          <div className="text-base font-normal text-neutral-100 tracking-wide truncate max-w-full">
+            {widget.title}
+          </div>
+          <div className="font-mono text-6xl font-light tabular-nums text-[#FACC15] leading-none tracking-tight">
+            {primaryValue}
+            {widget.unit && <span className="text-2xl ml-1 opacity-80">{widget.unit}</span>}
+          </div>
+          <div className="text-xs text-neutral-400 truncate max-w-full">
+            {widget.subtitle || widget.deviceName}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="h-full w-full p-3 flex flex-col items-center justify-around text-center overflow-hidden">
+        <div className="w-full flex flex-col items-center gap-2">
+          <div className="w-full rounded-2xl bg-[#333333] px-2.5 py-2 text-xs font-medium text-neutral-100 leading-tight">
+            {widget.title}
+          </div>
+          <div className={`font-mono text-2xl font-medium tabular-nums leading-none ${primaryTone}`}>
+            {primaryValue}
+            {widget.unit && <span className="text-xs font-normal ml-0.5">{widget.unit}</span>}
+          </div>
+        </div>
+
+        {widget.rowSpan >= 2 && secondaryValue !== undefined && (
+          <div className="w-full flex flex-col items-center gap-2">
+            <div className="w-full rounded-2xl bg-[#333333] px-2.5 py-2 text-xs font-medium text-neutral-100 leading-tight">
+              {widget.subtitle || widget.secondaryReading}
+            </div>
+            <div className={`font-mono text-2xl font-medium tabular-nums leading-none ${secondaryTone}`}>
+              {secondaryValue}
+              <span className="text-xs font-normal">
+                {getSecondaryWallboardUnit(widget.secondaryReading)}
+              </span>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   const history = device?.history || [
     { time: '1', value: 18 },
     { time: '2', value: 21 },
@@ -729,7 +897,13 @@ function SensorWidget({
     <div className="h-full w-full p-4 flex flex-col justify-between overflow-hidden">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+          <div
+            className={`truncate ${
+              dashboardStyle === 'industrial-cockpit'
+                ? 'font-mono text-[11px] uppercase tracking-wider text-slate-500 dark:text-cyan-300/80'
+                : 'text-sm font-semibold text-slate-900 dark:text-slate-100'
+            }`}
+          >
             {widget.title}
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
@@ -778,10 +952,12 @@ function SensorWidget({
 function ContactWidget({
   widget,
   device,
+  dashboardStyle,
   onCommand,
 }: {
   widget: DashboardWidget;
   device?: FhemDevice;
+  dashboardStyle: DashboardStyleId;
   onCommand: (d: string, r: string, v: string | number) => void;
 }) {
   const raw = String(device?.readings[widget.reading] ?? 'closed').toLowerCase();
@@ -814,6 +990,29 @@ function ContactWidget({
     onCommand(device.name, widget.reading, next);
   };
 
+  if (dashboardStyle === 'ftui-classic-wallboard') {
+    return (
+      <button
+        type="button"
+        onClick={cycleState}
+        onMouseDown={stopProp}
+        title="Klicken um Kontaktzustand zu testen"
+        className="h-full w-full p-3 flex flex-col items-center justify-around text-center rounded-[inherit] cursor-pointer"
+      >
+        <div className="w-full rounded-2xl bg-[#333333] px-2.5 py-2 text-xs font-medium text-neutral-100 leading-tight truncate">
+          {widget.title}
+        </div>
+        <div
+          className={`text-base font-medium ${
+            isOpen ? 'text-rose-400' : isTilted ? 'text-amber-400' : 'text-emerald-400'
+          }`}
+        >
+          {label}
+        </div>
+      </button>
+    );
+  }
+
   return (
     <button
       type="button"
@@ -840,11 +1039,67 @@ function ContactWidget({
 /* -------------------------------------------------------------------------- */
 /* 8. WEATHER CARD                                                            */
 /* -------------------------------------------------------------------------- */
-function WeatherWidget({ widget, device }: { widget: DashboardWidget; device?: FhemDevice }) {
-  const temp = device?.readings[widget.reading] ?? 16.5;
-  const conditionText = String(device?.readings.state ?? 'heiter');
+function WeatherWidget({
+  widget,
+  device,
+  dashboardStyle,
+}: {
+  widget: DashboardWidget;
+  device?: FhemDevice;
+  dashboardStyle: DashboardStyleId;
+}) {
+  const temp = device?.readings[widget.reading] ?? device?.readings.temp_c ?? 16.5;
+  const conditionText = String(
+    device?.readings.condition ?? device?.readings.state ?? 'Bedeckt'
+  );
   const humidity = device?.readings.humidity ?? 58;
-  const wind = device?.readings.wind ?? 14;
+  const wind = device?.readings.wind_speed ?? device?.readings.wind ?? 14;
+
+  if (dashboardStyle === 'ftui-classic-wallboard' && widget.rowSpan >= 2) {
+    const numTemp = Number(String(temp).replace(',', '.'));
+    const safeTemp = Number.isFinite(numTemp) ? numTemp : 5;
+    // Scale -5°C .. 35°C onto vertical thermometer bar
+    const fillPct = Math.max(8, Math.min(96, ((safeTemp + 5) / 40) * 100));
+    const visual = resolveWeatherIcon(conditionText);
+
+    return (
+      <div className="h-full w-full px-4 py-4 flex flex-col items-center justify-between text-center overflow-hidden">
+        <div className="flex flex-col items-center gap-2">
+          <visual.Icon className="w-16 h-16 text-neutral-100 drop-shadow" />
+          <div className="text-sm font-medium text-[#FACC15] capitalize truncate max-w-full">
+            {conditionText}
+          </div>
+        </div>
+
+        {/* Vertical Outdoor Thermometer Gauge matching the screenshot */}
+        <div className="flex-1 w-full flex items-center justify-center gap-3 pt-4 pb-1 min-h-0">
+          <div className="h-full flex flex-col justify-between text-xs font-mono tabular-nums text-neutral-400 text-right py-1">
+            <span>30-</span>
+            <span>20-</span>
+            <span>10-</span>
+            <span>5-</span>
+            <span>0-</span>
+          </div>
+          <div className="relative h-full w-7 rounded-full bg-[#3a3a3a] overflow-hidden border border-[#4a4a4a]">
+            <div
+              className="absolute bottom-0 inset-x-0 rounded-full transition-all duration-300"
+              style={{
+                height: `${fillPct}%`,
+                background:
+                  safeTemp >= 22
+                    ? 'linear-gradient(to top, #f97316, #facc15)'
+                    : 'linear-gradient(to top, #2563eb, #38bdf8)',
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="font-mono text-sm font-medium text-neutral-300 tabular-nums pt-1">
+          {safeTemp.toFixed(1)}°C
+        </div>
+      </div>
+    );
+  }
 
   const forecast = [
     {
@@ -1332,7 +1587,19 @@ function WeatherDisplayWidget({
 /* -------------------------------------------------------------------------- */
 /* 9. CLOCK & DATE                                                            */
 /* -------------------------------------------------------------------------- */
-function ClockWidget({ widget }: { widget: DashboardWidget }) {
+function ClockWidget({
+  widget,
+  dashboardStyle,
+  pages,
+  activePageId,
+  onSelectPage,
+}: {
+  widget: DashboardWidget;
+  dashboardStyle: DashboardStyleId;
+  pages?: DashboardPage[];
+  activePageId?: string;
+  onSelectPage?: (pageId: string) => void;
+}) {
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -1341,17 +1608,83 @@ function ClockWidget({ widget }: { widget: DashboardWidget }) {
   }, []);
 
   const timeStr = now.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  const fullTimeStr = now.toLocaleTimeString('de-DE', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
   const secStr = now.toLocaleTimeString('de-DE', { second: '2-digit' });
   const dateStr = now.toLocaleDateString('de-DE', {
     weekday: 'long',
     day: 'numeric',
     month: 'long',
   });
+  const fullDateStr = now.toLocaleDateString('de-DE', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+
+  if (dashboardStyle === 'ftui-classic-wallboard') {
+    const navColors = [
+      'bg-[#52D984] hover:bg-[#45c876]',
+      'bg-[#2980B9] hover:bg-[#2371a5]',
+      'bg-[#A93226] hover:bg-[#962a20]',
+      'bg-[#D4AC0D] hover:bg-[#be990b]',
+    ];
+    const displayPages = (pages && pages.length > 0 ? pages : []).slice(0, 4);
+
+    return (
+      <div className="h-full w-full px-4 py-3 flex flex-col items-center justify-between overflow-hidden">
+        <div className="text-center leading-tight">
+          <div className="text-lg sm:text-xl font-normal text-neutral-100 tracking-wide">
+            {fullDateStr} <span className="text-neutral-500">----</span>{' '}
+            <span className="font-mono tabular-nums">{fullTimeStr}</span>
+          </div>
+        </div>
+
+        {displayPages.length > 0 && widget.colSpan >= 3 && (
+          <div
+            className="w-full flex items-center justify-center gap-3 mt-2"
+            onMouseDown={stopProp}
+          >
+            {displayPages.map((pg, idx) => {
+              const isCurrent = pg.id === activePageId;
+              return (
+                <button
+                  key={pg.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectPage?.(pg.id);
+                  }}
+                  className={`flex-1 max-w-[140px] h-9 px-3 rounded-[2px] inline-flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wide text-white transition-all cursor-pointer ${
+                    navColors[idx % navColors.length]
+                  } ${isCurrent ? 'ring-2 ring-white/80' : 'opacity-90'}`}
+                >
+                  <WidgetIcon name={pg.icon} className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{pg.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="h-full w-full p-4 flex flex-col justify-between">
       <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-        <span className="font-medium truncate">{widget.subtitle || widget.title}</span>
+        <span
+          className={`truncate ${
+            dashboardStyle === 'industrial-cockpit'
+              ? 'font-mono uppercase tracking-wider text-cyan-600 dark:text-cyan-400 text-[11px]'
+              : 'font-medium'
+          }`}
+        >
+          {widget.subtitle || widget.title}
+        </span>
         <span className="font-mono tabular-nums">KW {getIsoWeek(now)}</span>
       </div>
       <div>
@@ -1602,10 +1935,12 @@ function ChartWidget({
 function SceneWidget({
   widget,
   accent,
+  dashboardStyle,
   onSceneTrigger,
 }: {
   widget: DashboardWidget;
   accent: (typeof ACCENT_MAP)[WidgetAccent];
+  dashboardStyle: DashboardStyleId;
   onSceneTrigger: (w: DashboardWidget) => void;
 }) {
   const [triggered, setTriggered] = useState(false);
@@ -1616,6 +1951,32 @@ function SceneWidget({
     setTriggered(true);
     window.setTimeout(() => setTriggered(false), 900);
   };
+
+  if (dashboardStyle === 'ftui-classic-wallboard') {
+    const solidMap: Record<WidgetAccent, string> = {
+      amber: 'bg-[#D68910] hover:bg-[#b9770e]',
+      sky: 'bg-[#2980B9] hover:bg-[#2471a3]',
+      emerald: 'bg-[#27AE60] hover:bg-[#229954]',
+      rose: 'bg-[#A93226] hover:bg-[#922b21]',
+      indigo: 'bg-[#5B2C6F] hover:bg-[#4a235a]',
+      slate: 'bg-[#333333] hover:bg-[#444444]',
+    };
+    return (
+      <button
+        type="button"
+        onClick={handleClick}
+        onMouseDown={stopProp}
+        className={`h-full w-full p-3 flex flex-col items-center justify-center gap-2 text-center rounded-[inherit] text-white cursor-pointer transition-all ${
+          solidMap[widget.accent] || solidMap.sky
+        } ${triggered ? 'brightness-115 scale-[0.98]' : ''}`}
+      >
+        <WidgetIcon name={widget.icon} className="w-6 h-6" />
+        <div className="text-xs font-bold uppercase tracking-wider truncate max-w-full">
+          {triggered ? 'Ausgeführt' : widget.title}
+        </div>
+      </button>
+    );
+  }
 
   return (
     <button

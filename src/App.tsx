@@ -3,6 +3,7 @@ import {
   Bot,
   FileCode2,
   Image as ImageIcon,
+  LayoutTemplate,
   Moon,
   Plus,
   Redo2,
@@ -24,6 +25,14 @@ import { DevicesView } from './components/DevicesView';
 import { GridCanvas } from './components/GridCanvas';
 import { LeftSidebar } from './components/LeftSidebar';
 import { RightInspector } from './components/RightInspector';
+import {
+  TemplateApplyMode,
+  TemplateGalleryModal,
+} from './components/TemplateGalleryModal';
+import {
+  buildTemplatePages,
+  getTemplateDefinition,
+} from './data/dashboardTemplates';
 import { DEFAULT_AUTOMATIONS, createNewAutomationRule } from './data/defaultAutomations';
 import { DEFAULT_PAGES } from './data/defaultDashboard';
 import {
@@ -33,8 +42,10 @@ import {
 } from './data/defaultFhemDevices';
 import {
   ActiveWorkspaceTab,
+  AutomationFhemModule,
   AutomationRule,
   DashboardPage,
+  DashboardStyleId,
   DashboardWidget,
   FhemConnectionConfig,
   FhemDevice,
@@ -49,6 +60,8 @@ import {
 } from './utils/aiPageBuilder';
 import {
   evaluateAutomationComparison,
+  getModulePrefix,
+  resolveAutomationModule,
   sanitizeFhemIdentifier,
 } from './utils/automationExport';
 import { fetchFhemDevicesLive, sendFhemLiveCommand } from './utils/fhemClient';
@@ -145,6 +158,7 @@ function loadInitialProject(): FtuiProject {
       if (Array.isArray(parsed.pages) && parsed.pages.length > 0 && Array.isArray(parsed.devices)) {
         return {
           ...parsed,
+          dashboardStyle: parsed.dashboardStyle || 'lovelace',
           automations: Array.isArray(parsed.automations)
             ? parsed.automations
             : DEFAULT_AUTOMATIONS,
@@ -158,6 +172,7 @@ function loadInitialProject(): FtuiProject {
     version: 1,
     name: 'Mein FHEM Smart Home',
     theme: 'dark',
+    dashboardStyle: 'lovelace',
     pages: DEFAULT_PAGES,
     devices: DEFAULT_FHEM_DEVICES,
     automations: DEFAULT_AUTOMATIONS,
@@ -206,6 +221,7 @@ export default function App() {
   const [activePageId, setActivePageId] = useState<string>(() => project.pages[0]?.id || 'page_overview');
   const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
   const [backgroundModalOpen, setBackgroundModalOpen] = useState(false);
+  const [templateModalOpen, setTemplateModalOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [configModalOpen, setConfigModalOpen] = useState(false);
   const [configModalInitialMode, setConfigModalInitialMode] = useState<'paste' | 'existing'>('paste');
@@ -616,7 +632,10 @@ export default function App() {
   );
 
   const executeAutomationRule = useCallback(
-    (rule: AutomationRule, manualTest = false) => {
+    (rule: AutomationRule, manualTest = false, useElseBranch = false) => {
+      const actionsToRun = useElseBranch ? rule.elseActions || [] : rule.actions;
+      if (actionsToRun.length === 0) return;
+
       const runAction = (action: AutomationRule['actions'][number]) => {
         if (!action.deviceName) return;
         const cmd = action.command.trim();
@@ -649,7 +668,7 @@ export default function App() {
         }
       };
 
-      for (const action of rule.actions) {
+      for (const action of actionsToRun) {
         const delayMs = Math.min(10000, Math.max(0, (action.delaySec || 0) * 1000));
         if (delayMs > 0) {
           window.setTimeout(() => runAction(action), delayMs);
@@ -658,12 +677,13 @@ export default function App() {
         }
       }
 
+      const branchHint = useElseBranch ? ' (DOELSE)' : '';
       showToast(
         manualTest
-          ? `Regel getestet: „${rule.name}“ (${rule.actions.length} ${
-              rule.actions.length === 1 ? 'Aktion' : 'Aktionen'
+          ? `Regel getestet: „${rule.name}“${branchHint} (${actionsToRun.length} ${
+              actionsToRun.length === 1 ? 'Aktion' : 'Aktionen'
             })`
-          : `Automation ausgelöst: „${rule.name}“`
+          : `Automation ausgelöst: „${rule.name}“${branchHint}`
       );
     },
     [applySingleReadingUpdate, showToast]
@@ -677,7 +697,7 @@ export default function App() {
 
       applySingleReadingUpdate(deviceName, reading, value);
 
-      // Single-pass live evaluation of enabled automations for this trigger
+      // Single-pass live evaluation of enabled DOIF / notify automations for this trigger
       const rules = projectRef.current.automations || [];
       if (rules.length === 0 || prevValue === value) return;
 
@@ -688,18 +708,30 @@ export default function App() {
 
       for (const rule of rules) {
         if (!rule.enabled) continue;
+        const mod = resolveAutomationModule(rule);
+        if (mod === 'at') continue; // `at` is time-triggered, not device-event triggered
         if (rule.trigger.deviceName !== deviceName || rule.trigger.reading !== reading) continue;
-        if (!evaluateAutomationComparison(value, rule.trigger.operator, rule.trigger.value)) {
-          continue;
-        }
+
+        const nowTriggerOk = evaluateAutomationComparison(
+          value,
+          rule.trigger.operator,
+          rule.trigger.value
+        );
         const allCondsOk = (rule.conditions || []).every((c) => {
           const cDev = devMap.get(c.deviceName);
           return cDev
             ? evaluateAutomationComparison(cDev.readings[c.reading], c.operator, c.value)
             : false;
         });
-        if (allCondsOk) {
-          executeAutomationRule(rule, false);
+
+        if (nowTriggerOk && allCondsOk) {
+          executeAutomationRule(rule, false, false);
+        } else if (
+          mod === 'DOIF' &&
+          (rule.elseActions?.length || 0) > 0 &&
+          evaluateAutomationComparison(prevValue, rule.trigger.operator, rule.trigger.value)
+        ) {
+          executeAutomationRule(rule, false, true);
         }
       }
     },
@@ -929,7 +961,14 @@ export default function App() {
   // Keyboard shortcuts for Undo (Ctrl/Cmd+Z), Redo (Ctrl/Cmd+Shift+Z / Ctrl+Y), and Delete selected widget
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (activeTab !== 'editor' || backgroundModalOpen || aiDrawerOpen || configModalOpen) return;
+      if (
+        activeTab !== 'editor' ||
+        backgroundModalOpen ||
+        templateModalOpen ||
+        aiDrawerOpen ||
+        configModalOpen
+      )
+        return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -969,6 +1008,7 @@ export default function App() {
   }, [
     activeTab,
     backgroundModalOpen,
+    templateModalOpen,
     aiDrawerOpen,
     configModalOpen,
     selectedWidgetId,
@@ -1149,14 +1189,18 @@ export default function App() {
   );
 
   /* ------------------------- AUTOMATION OPERATIONS ------------------------- */
-  const handleAddAutomation = (): AutomationRule => {
+  const handleAddAutomation = (fhemModule: AutomationFhemModule = 'DOIF'): AutomationRule => {
     const currentRules = projectRef.current.automations || [];
-    const created = createNewAutomationRule(projectRef.current.devices, currentRules.length);
+    const created = createNewAutomationRule(
+      projectRef.current.devices,
+      currentRules.length,
+      fhemModule
+    );
     setProject((prev) => ({
       ...prev,
       automations: [created, ...(prev.automations || [])],
     }));
-    showToast(`Regel „${created.name}“ erstellt`);
+    showToast(`${fhemModule}-Regel „${created.name}“ erstellt`);
     return created;
   };
 
@@ -1172,11 +1216,14 @@ export default function App() {
   const handleDuplicateAutomation = (ruleId: string): AutomationRule | null => {
     const source = (projectRef.current.automations || []).find((r) => r.id === ruleId);
     if (!source) return null;
+    const mod = resolveAutomationModule(source);
+    const prefix = getModulePrefix(mod);
     const copy: AutomationRule = {
       ...source,
       id: `auto_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
       name: `${source.name} (Kopie)`,
-      fhemName: sanitizeFhemIdentifier(`${source.fhemName}_Kopie`),
+      fhemName: sanitizeFhemIdentifier(`${source.fhemName}_Kopie`, `${prefix}Kopie`, prefix),
+      atSchedule: source.atSchedule ? { ...source.atSchedule } : undefined,
       conditions: (source.conditions || []).map((c, idx) => ({
         ...c,
         id: `cond_${Date.now()}_${idx}`,
@@ -1184,6 +1231,10 @@ export default function App() {
       actions: source.actions.map((a, idx) => ({
         ...a,
         id: `act_${Date.now()}_${idx}`,
+      })),
+      elseActions: (source.elseActions || []).map((a, idx) => ({
+        ...a,
+        id: `else_${Date.now()}_${idx}`,
       })),
     };
     setProject((prev) => ({
@@ -1205,6 +1256,35 @@ export default function App() {
     }
   };
 
+  const handleApplyTemplate = useCallback(
+    (templateId: DashboardStyleId, mode: TemplateApplyMode) => {
+      const tpl = getTemplateDefinition(templateId);
+
+      if (mode === 'layout-and-style') {
+        const nextPages = buildTemplatePages(templateId, projectRef.current.devices);
+        commitPagesChange(() => nextPages, {
+          label: `Vorlage „${tpl.name}“ geladen`,
+          nextActivePageId: nextPages[0]?.id,
+        });
+        setProject((prev) => ({
+          ...prev,
+          dashboardStyle: templateId,
+          theme: tpl.recommendedTheme,
+        }));
+        setSelectedWidgetId(null);
+        showToast(`Vorlage „${tpl.name}“ angewendet (${nextPages.length} Seiten)`);
+      } else {
+        setProject((prev) => ({
+          ...prev,
+          dashboardStyle: templateId,
+          theme: tpl.recommendedTheme,
+        }));
+        showToast(`Design-Stil „${tpl.name}“ auf aktuelle Seiten angewendet`);
+      }
+    },
+    [commitPagesChange, showToast]
+  );
+
   const handleResetDemo = () => {
     commitPagesChange(() => DEFAULT_PAGES, {
       label: 'Standard-Dashboard wiederhergestellt',
@@ -1213,6 +1293,8 @@ export default function App() {
     setProject((prev) => ({
       ...prev,
       name: 'Mein FHEM Smart Home',
+      theme: 'dark',
+      dashboardStyle: 'lovelace',
       devices: DEFAULT_FHEM_DEVICES,
       automations: DEFAULT_AUTOMATIONS,
     }));
@@ -1385,6 +1467,16 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setTemplateModalOpen(true)}
+              title="Aus 5 verschiedenen Dashboard-Vorlagen und Design-Stilen wählen"
+              className="h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-[#151B28] text-slate-700 dark:text-slate-200 hover:border-sky-500/60 hover:text-sky-600 dark:hover:text-sky-400 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <LayoutTemplate className="w-3.5 h-3.5" />
+              Vorlagen
+            </button>
+
+            <button
+              type="button"
               onClick={() => handleOpenConfigAnalyzer('paste')}
               title="fhem.cfg oder jsonlist2 einlesen und Dashboards automatisch aufbauen"
               className="h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold border border-slate-200/90 dark:border-slate-700/90 bg-white dark:bg-[#151B28] text-slate-700 dark:text-slate-200 hover:border-sky-500/60 hover:text-sky-600 dark:hover:text-sky-400 transition-colors cursor-pointer whitespace-nowrap"
@@ -1469,11 +1561,17 @@ export default function App() {
             />
             <GridCanvas
               page={activePage}
+              pages={project.pages}
               devices={project.devices}
               theme={project.theme}
+              dashboardStyle={project.dashboardStyle || 'lovelace'}
               selectedWidgetId={selectedWidgetId}
               isEditorMode={true}
               onSelectWidget={setSelectedWidgetId}
+              onSelectPage={(id) => {
+                setActivePageId(id);
+                setSelectedWidgetId(null);
+              }}
               onDropNewDevice={handleDropNewDevice}
               onDropNewTemplate={handleDropNewTemplate}
               onMoveWidget={handleMoveWidget}
@@ -1504,11 +1602,17 @@ export default function App() {
         {activeTab === 'preview' && (
           <GridCanvas
             page={activePage}
+            pages={project.pages}
             devices={project.devices}
             theme={project.theme}
+            dashboardStyle={project.dashboardStyle || 'lovelace'}
             selectedWidgetId={null}
             isEditorMode={false}
             onSelectWidget={() => {}}
+            onSelectPage={(id) => {
+              setActivePageId(id);
+              setSelectedWidgetId(null);
+            }}
             onDropNewDevice={() => {}}
             onDropNewTemplate={() => {}}
             onMoveWidget={() => {}}
@@ -1566,6 +1670,7 @@ export default function App() {
             onImportProjectJson={(loaded) => {
               setProject({
                 ...loaded,
+                dashboardStyle: loaded.dashboardStyle || 'lovelace',
                 automations: Array.isArray(loaded.automations)
                   ? loaded.automations
                   : DEFAULT_AUTOMATIONS,
@@ -1663,6 +1768,15 @@ export default function App() {
           showToast('Gespeicherter API-Key gelöscht');
         }}
         onApplyGeneratedPage={handleApplyGeneratedPage}
+      />
+
+      {/* Dashboard Templates & Design Styles Gallery Modal */}
+      <TemplateGalleryModal
+        open={templateModalOpen}
+        currentStyle={project.dashboardStyle || 'lovelace'}
+        deviceCount={project.devices.length}
+        onClose={() => setTemplateModalOpen(false)}
+        onApplyTemplate={handleApplyTemplate}
       />
 
       {/* FHEM Config-Analyzer & Auto-Dashboard-Builder Modal */}

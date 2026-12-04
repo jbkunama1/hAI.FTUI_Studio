@@ -275,14 +275,14 @@ attr Szene_AllesAus room Allgemein
 attr Szene_AllesAus setList on off
 attr Szene_AllesAus webCmd on
 
-# Bestehende FHEM notify-Automationen (werden ebenfalls erkannt!)
-define ntf_Terrasse_Heizung notify WZ_Terrassentuer:open set WZ_Heizung_Clima desired-temp 16.0
-attr ntf_Terrasse_Heizung alias Terrassentür offen → Heizung absenken
-attr ntf_Terrasse_Heizung room Automationen
+# Bestehende FHEM DOIF- und at-Automationen (werden ebenfalls erkannt!)
+define doif_Terrasse_Heizung DOIF ([WZ_Terrassentuer] eq "open") (set WZ_Heizung_Clima desired-temp 16.0) DOELSE (set WZ_Heizung_Clima desired-temp 21.5)
+attr doif_Terrasse_Heizung alias Terrassentür offen → Heizung absenken
+attr doif_Terrasse_Heizung room Automationen
 
-define ntf_Abend_Licht notify Szene_Abendmodus:Abend set WZ_Ambient_LED pct 35; set WZ_Rollladen_Terrasse pct 15
-attr ntf_Abend_Licht alias Abendmodus → Licht & Rollladen
-attr ntf_Abend_Licht room Automationen
+define at_Abend_Licht at *{sunset(0)} set WZ_Ambient_LED pct 35; set WZ_Rollladen_Terrasse pct 15
+attr at_Abend_Licht alias Sonnenuntergang → Licht & Rollladen
+attr at_Abend_Licht room Automationen
 `;
 
 interface RawCfgDevice {
@@ -349,6 +349,191 @@ function parseNumericIfPossible(raw: string): string | number {
   return trimmed;
 }
 
+function extractSetActionsFromFhemBody(body: string, prefix: string): AutomationAction[] {
+  const actions: AutomationAction[] = [];
+  const setRegex = /\bset\s+([A-Za-z0-9_.-]+)\s+([A-Za-z0-9_.-]+)(?:\s+([^;),}"'\n]+))?/g;
+  let match: RegExpExecArray | null;
+  let idx = 0;
+
+  while ((match = setRegex.exec(body)) !== null) {
+    const targetDev = match[1];
+    const command = match[2];
+    const value = match[3]?.trim();
+    actions.push({
+      id: `${prefix}_${Date.now()}_${idx++}_${Math.random().toString(36).slice(2, 5)}`,
+      deviceName: targetDev,
+      command,
+      value: value || undefined,
+    });
+  }
+  return actions;
+}
+
+function mapFhemOperator(rawOp: string): AutomationOperator {
+  switch (rawOp.trim()) {
+    case 'ne':
+    case '!=':
+      return 'neq';
+    case '>':
+      return 'gt';
+    case '>=':
+      return 'gte';
+    case '<':
+      return 'lt';
+    case '<=':
+      return 'lte';
+    case '=~':
+      return 'contains';
+    case 'eq':
+    case '==':
+    default:
+      return 'eq';
+  }
+}
+
+function parseDoifDefinition(raw: RawCfgDevice): AutomationRule | null {
+  const args = raw.defArgs.trim();
+  // Match leading condition block `(<cond>)` and command block `(<cmds>)` + optional `DOELSE (<elseCmds>)`
+  const condMatch = args.match(/^\(([^)]+(?:\([^)]*\)[^)]*)*)\)\s*([\s\S]+)$/);
+  if (!condMatch) return null;
+
+  const condExpr = condMatch[1].trim();
+  const rest = condMatch[2].trim();
+
+  // Split DOELSE if present
+  const doelseSplit = rest.split(/\bDOELSE\b/i);
+  const mainBody = doelseSplit[0] || '';
+  const elseBody = doelseSplit[1] || '';
+
+  const actions = extractSetActionsFromFhemBody(mainBody, 'act_doif');
+  if (actions.length === 0) return null;
+  const elseActions = elseBody ? extractSetActionsFromFhemBody(elseBody, 'else_doif') : [];
+
+  // Extract optional DOIF time range like [07:00-22:00]
+  const timeRangeMatch = condExpr.match(/\[(\d{1,2}:\d{2}(?::\d{2})?\s*-\s*\d{1,2}:\d{2}(?::\d{2})?)\]/);
+  const doifTimeRange = timeRangeMatch ? timeRangeMatch[1].replace(/\s+/g, '') : '';
+
+  // Extract [Device] or [Device:reading] <op> <value> comparisons
+  const compRegex =
+    /\[([A-Za-z0-9_.-]+)(?::([A-Za-z0-9_.-]+))?\]\s*(eq|ne|==|!=|>=|<=|>|<|=~)\s*(?:"([^"]*)"|'([^']*)'|([^\s)]+))/g;
+  const parsedConds: {
+    deviceName: string;
+    reading: string;
+    operator: AutomationOperator;
+    value: string;
+  }[] = [];
+
+  let cm: RegExpExecArray | null;
+  while ((cm = compRegex.exec(condExpr)) !== null) {
+    parsedConds.push({
+      deviceName: cm[1],
+      reading: cm[2] || 'state',
+      operator: mapFhemOperator(cm[3]),
+      value: (cm[4] ?? cm[5] ?? cm[6] ?? '').trim(),
+    });
+  }
+
+  // Fallback for event-only DOIF trigger like [Device:"open"]
+  if (parsedConds.length === 0) {
+    const evtMatch = condExpr.match(/\[([A-Za-z0-9_.-]+):"?([^"\]]+)"?\]/);
+    if (evtMatch) {
+      parsedConds.push({
+        deviceName: evtMatch[1],
+        reading: 'state',
+        operator: 'eq',
+        value: evtMatch[2].trim(),
+      });
+    }
+  }
+
+  if (parsedConds.length === 0) return null;
+
+  const [first, ...others] = parsedConds;
+  const alias = raw.attrs.alias || raw.name.replace(/^doif_/i, '').replace(/_/g, ' ');
+
+  return {
+    id: `auto_cfg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: alias,
+    fhemName: sanitizeFhemIdentifier(raw.name, 'doif_Regel', 'doif_'),
+    fhemModule: 'DOIF',
+    description: raw.attrs.comment || 'Aus fhem.cfg importiert (DOIF)',
+    enabled: raw.attrs.disable !== '1',
+    doifAlways: (raw.attrs.do || '').toLowerCase() === 'always',
+    doifTimeRange,
+    trigger: first,
+    conditions: others.map((c, idx) => ({
+      id: `cond_doif_${Date.now()}_${idx}`,
+      ...c,
+    })),
+    actions,
+    elseActions,
+  };
+}
+
+function parseAtDefinition(raw: RawCfgDevice): AutomationRule | null {
+  const args = raw.defArgs.trim();
+  const spaceIdx = args.search(/\s+/);
+  if (spaceIdx <= 0) return null;
+
+  const timespec = args.slice(0, spaceIdx).trim();
+  const cmdPart = args.slice(spaceIdx).trim();
+  const actions = extractSetActionsFromFhemBody(cmdPart, 'act_at');
+  if (actions.length === 0) return null;
+
+  let mode: 'daily' | 'once' | 'interval' | 'sunrise' | 'sunset' = 'daily';
+  let time = '07:00:00';
+  let astroOffsetMin = 0;
+
+  if (/sunrise/i.test(timespec)) {
+    mode = 'sunrise';
+    const off = timespec.match(/sunrise\([^,)]*?(?:,\s*)?(-?\d+)/i);
+    if (off) astroOffsetMin = Math.round(Number(off[1]) / 60);
+  } else if (/sunset/i.test(timespec)) {
+    mode = 'sunset';
+    const off = timespec.match(/sunset\([^,)]*?(?:,\s*)?(-?\d+)/i);
+    if (off) astroOffsetMin = Math.round(Number(off[1]) / 60);
+  } else if (timespec.startsWith('+*')) {
+    mode = 'interval';
+    time = timespec.slice(2).trim() || '00:15:00';
+  } else if (timespec.startsWith('*')) {
+    mode = 'daily';
+    time = timespec.slice(1).trim() || '07:00:00';
+  } else {
+    mode = 'once';
+    time = timespec;
+  }
+
+  const weekdays: 'all' | 'workdays' | 'weekend' = /!\$we\b/.test(cmdPart)
+    ? 'workdays'
+    : /\$we\b/.test(cmdPart)
+    ? 'weekend'
+    : 'all';
+
+  const alias = raw.attrs.alias || raw.name.replace(/^at_/i, '').replace(/_/g, ' ');
+  return {
+    id: `auto_cfg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: alias,
+    fhemName: sanitizeFhemIdentifier(raw.name, 'at_Zeitplan', 'at_'),
+    fhemModule: 'at',
+    description: raw.attrs.comment || `Aus fhem.cfg importiert (at ${timespec})`,
+    enabled: raw.attrs.disable !== '1',
+    trigger: {
+      deviceName: '',
+      reading: 'state',
+      operator: 'eq',
+      value: 'on',
+    },
+    atSchedule: {
+      mode,
+      time,
+      astroOffsetMin,
+      weekdays,
+    },
+    conditions: [],
+    actions,
+  };
+}
+
 function parseNotifyDefinition(raw: RawCfgDevice): AutomationRule | null {
   // Format: <pattern> <command>
   const args = raw.defArgs.trim();
@@ -376,31 +561,15 @@ function parseNotifyDefinition(raw: RawCfgDevice): AutomationRule | null {
     triggerValue = parts.slice(2).join(':').replace(/^\^|\$$/g, '').replace(/\.\*/g, '') || 'on';
   }
 
-  // Extract `set <device> <cmd> [value]` calls (works for direct commands and Perl fhem("set ..."))
-  const actions: AutomationAction[] = [];
-  const setRegex = /\bset\s+([A-Za-z0-9_.-]+)\s+([A-Za-z0-9_.-]+)(?:\s+([^;}"'\n]+))?/g;
-  let match: RegExpExecArray | null;
-  let idx = 0;
-
-  while ((match = setRegex.exec(cmdPart)) !== null) {
-    const targetDev = match[1];
-    const command = match[2];
-    const value = match[3]?.trim();
-    actions.push({
-      id: `act_cfg_${Date.now()}_${idx++}`,
-      deviceName: targetDev,
-      command,
-      value: value || undefined,
-    });
-  }
-
+  const actions = extractSetActionsFromFhemBody(cmdPart, 'act_cfg');
   if (actions.length === 0) return null;
 
   const alias = raw.attrs.alias || raw.name.replace(/^ntf_/i, '').replace(/_/g, ' ');
   return {
     id: `auto_cfg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     name: alias,
-    fhemName: sanitizeFhemIdentifier(raw.name),
+    fhemName: sanitizeFhemIdentifier(raw.name, 'ntf_Regel', 'ntf_'),
+    fhemModule: 'notify',
     description: raw.attrs.comment || `Aus fhem.cfg importiert (${pattern})`,
     enabled: raw.attrs.disable !== '1',
     trigger: {
@@ -1287,6 +1456,26 @@ export function analyzeFhemConfigText(rawInput: string): ConfigAnalysisResult {
 
   for (const raw of rawDevices.values()) {
     const lowerType = raw.fhemType.toLowerCase();
+
+    if (lowerType === 'doif') {
+      const parsedRule = parseDoifDefinition(raw);
+      if (parsedRule) {
+        automations.push(parsedRule);
+      } else {
+        skippedInfraCount++;
+      }
+      continue;
+    }
+
+    if (lowerType === 'at') {
+      const parsedRule = parseAtDefinition(raw);
+      if (parsedRule) {
+        automations.push(parsedRule);
+      } else {
+        skippedInfraCount++;
+      }
+      continue;
+    }
 
     if (lowerType === 'notify') {
       const parsedRule = parseNotifyDefinition(raw);

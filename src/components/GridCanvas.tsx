@@ -1,16 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Copy, GripHorizontal, Trash2 } from 'lucide-react';
+import { getDashboardStyleConfig } from '../data/dashboardTemplates';
 import { getPatternCssStyle, isValidBackgroundUrl } from '../data/pageBackgrounds';
-import { DashboardPage, DashboardWidget, DragPayload, FhemDevice, WidgetType } from '../types/ftui';
+import {
+  DashboardPage,
+  DashboardStyleId,
+  DashboardWidget,
+  DragPayload,
+  FhemDevice,
+  WidgetType,
+} from '../types/ftui';
 import { WidgetRenderer } from './widgets/WidgetRenderer';
 
 interface GridCanvasProps {
   page: DashboardPage;
+  pages?: DashboardPage[];
   devices: FhemDevice[];
   theme: 'dark' | 'light';
+  dashboardStyle?: DashboardStyleId;
   selectedWidgetId: string | null;
   isEditorMode: boolean;
   onSelectWidget: (id: string | null) => void;
+  onSelectPage?: (pageId: string) => void;
   onDropNewDevice: (deviceName: string, col: number, row: number) => void;
   onDropNewTemplate: (widgetType: WidgetType, col: number, row: number) => void;
   onMoveWidget: (widgetId: string, col: number, row: number) => void;
@@ -21,15 +32,16 @@ interface GridCanvasProps {
   onSceneTrigger: (widget: DashboardWidget) => void;
 }
 
-const GAP_PX = 14;
-
 export const GridCanvas: React.FC<GridCanvasProps> = ({
   page,
+  pages,
   devices,
   theme,
+  dashboardStyle = 'lovelace',
   selectedWidgetId,
   isEditorMode,
   onSelectWidget,
+  onSelectPage,
   onDropNewDevice,
   onDropNewTemplate,
   onMoveWidget,
@@ -39,6 +51,8 @@ export const GridCanvas: React.FC<GridCanvasProps> = ({
   onCommand,
   onSceneTrigger,
 }) => {
+  const styleCfg = getDashboardStyleConfig(dashboardStyle);
+  const gapPx = styleCfg.gapPx;
   const gridRef = useRef<HTMLDivElement>(null);
   const [bgImageError, setBgImageError] = useState(false);
   const [dropPreview, setDropPreview] = useState<{
@@ -76,9 +90,9 @@ export const GridCanvas: React.FC<GridCanvasProps> = ({
     const rect = el.getBoundingClientRect();
     const relX = Math.max(0, clientX - rect.left);
     const relY = Math.max(0, clientY - rect.top);
-    const colWidth = (rect.width - GAP_PX * (page.columns - 1)) / page.columns;
-    const col = Math.min(page.columns, Math.max(1, Math.floor(relX / (colWidth + GAP_PX)) + 1));
-    const row = Math.max(1, Math.floor(relY / (page.rowHeight + GAP_PX)) + 1);
+    const colWidth = (rect.width - gapPx * (page.columns - 1)) / page.columns;
+    const col = Math.min(page.columns, Math.max(1, Math.floor(relX / (colWidth + gapPx)) + 1));
+    const row = Math.max(1, Math.floor(relY / (page.rowHeight + gapPx)) + 1);
     return { col, row };
   };
 
@@ -148,8 +162,8 @@ export const GridCanvas: React.FC<GridCanvasProps> = ({
     if (!el) return;
 
     const rect = el.getBoundingClientRect();
-    const colUnit = (rect.width + GAP_PX) / page.columns;
-    const rowUnit = page.rowHeight + GAP_PX;
+    const colUnit = (rect.width + gapPx) / page.columns;
+    const rowUnit = page.rowHeight + gapPx;
     const startX = e.clientX;
     const startY = e.clientY;
     const startColSpan = widget.colSpan;
@@ -195,7 +209,7 @@ export const GridCanvas: React.FC<GridCanvasProps> = ({
 
   return (
     <div
-      className="relative flex-1 overflow-hidden flex flex-col"
+      className={`relative flex-1 overflow-hidden flex flex-col transition-colors duration-200 ${styleCfg.canvasBgClass}`}
       onClick={() => isEditorMode && onSelectWidget(null)}
     >
       {/* Background Layer (Pattern or Wallpaper Image) */}
@@ -257,7 +271,7 @@ export const GridCanvas: React.FC<GridCanvasProps> = ({
               style={{
                 gridTemplateColumns: `repeat(${page.columns}, minmax(0, 1fr))`,
                 gridAutoRows: `${page.rowHeight}px`,
-                gap: `${GAP_PX}px`,
+                gap: `${gapPx}px`,
               }}
             >
               {/* Editor guide grid cells */}
@@ -266,10 +280,10 @@ export const GridCanvas: React.FC<GridCanvasProps> = ({
                   <div
                     key={`slot-${slot.row}-${slot.col}`}
                     style={{ gridColumn: slot.col, gridRow: slot.row }}
-                    className={`rounded-2xl border border-dashed pointer-events-none ${
+                    className={`pointer-events-none ${
                       hasImageBg
-                        ? 'border-white/25 dark:border-white/15 bg-white/10 dark:bg-black/15'
-                        : 'border-slate-200/90 dark:border-slate-800/75 bg-slate-100/40 dark:bg-slate-900/25'
+                        ? `${styleCfg.tileRadiusClass} border border-dashed border-white/25 dark:border-white/15 bg-white/10 dark:bg-black/15`
+                        : styleCfg.slotClass
                     }`}
                   />
                 ))}
@@ -284,7 +298,7 @@ export const GridCanvas: React.FC<GridCanvasProps> = ({
                     )}`,
                     gridRow: `${dropPreview.row} / span ${dropPreview.rowSpan}`,
                   }}
-                  className="z-20 rounded-2xl border-2 border-sky-500 bg-sky-500/18 backdrop-blur-xs pointer-events-none flex items-center justify-center transition-all duration-100"
+                  className={`z-20 ${styleCfg.tileRadiusClass} border-2 border-sky-500 bg-sky-500/18 backdrop-blur-xs pointer-events-none flex items-center justify-center transition-all duration-100`}
                 >
                   <span className="font-mono text-xs font-medium text-sky-700 dark:text-sky-200 tabular-nums">
                     Spalte {dropPreview.col} · Zeile {dropPreview.row}
@@ -317,16 +331,14 @@ export const GridCanvas: React.FC<GridCanvasProps> = ({
                       gridColumn: `${clampedCol} / span ${clampedSpan}`,
                       gridRow: `${widget.row} / span ${widget.rowSpan}`,
                     }}
-                    className={`group relative z-10 rounded-2xl border transition-all duration-150 ${
-                      hasImageBg
-                        ? 'bg-white/86 dark:bg-[#131926]/82 backdrop-blur-md'
-                        : 'bg-white dark:bg-[#151B28]'
+                    className={`group relative z-10 ${styleCfg.tileRadiusClass} border transition-all duration-150 ${
+                      hasImageBg ? styleCfg.tileSurfaceWithImageClass : styleCfg.tileSurfaceClass
                     } ${
                       isSelected
                         ? 'border-sky-500 ring-2 ring-sky-500/25 shadow-md'
                         : hasImageBg
-                        ? 'border-white/50 dark:border-white/12 shadow-sm hover:border-white/80 dark:hover:border-white/25'
-                        : 'border-slate-200/90 dark:border-slate-800/90 shadow-xs hover:border-slate-300 dark:hover:border-slate-700'
+                        ? styleCfg.tileBorderWithImageClass
+                        : styleCfg.tileBorderClass
                     } ${isDragging ? 'opacity-45 scale-[0.98]' : 'opacity-100'} ${
                       isEditorMode ? 'cursor-grab active:cursor-grabbing' : ''
                     }`}
@@ -334,6 +346,10 @@ export const GridCanvas: React.FC<GridCanvasProps> = ({
                   <WidgetRenderer
                     widget={widget}
                     device={deviceMap.get(widget.deviceName)}
+                    dashboardStyle={dashboardStyle}
+                    pages={pages}
+                    activePageId={page.id}
+                    onSelectPage={onSelectPage}
                     onCommand={onCommand}
                     onSceneTrigger={onSceneTrigger}
                     isEditorMode={isEditorMode}

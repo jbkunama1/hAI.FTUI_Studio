@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Copy, Download, Upload } from 'lucide-react';
 import { DashboardPage, FtuiProject } from '../types/ftui';
 import {
-  generateAllFhemNotifiesCode,
+  generateAllFhemAutomationsCode,
   generateFtui3AutomationsHtml,
 } from '../utils/automationExport';
 import { generateFtui3PageHtml, generateFullProjectFtui3Html } from '../utils/ftuiExport';
@@ -40,8 +40,9 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
 
   const code = useMemo(() => {
     if (format === 'full-html') return generateFullProjectFtui3Html(project);
-    if (format === 'page-html') return generateFtui3PageHtml(activePage, project.theme);
-    if (format === 'fhem-notify') return generateAllFhemNotifiesCode(automations);
+    if (format === 'page-html')
+      return generateFtui3PageHtml(activePage, project.theme, project.dashboardStyle || 'lovelace');
+    if (format === 'fhem-notify') return generateAllFhemAutomationsCode(automations);
     if (format === 'ftui-automations')
       return generateFtui3AutomationsHtml(automations, project.theme);
     return JSON.stringify(project, null, 2);
@@ -59,8 +60,8 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
   }, [format, activePage.name]);
 
   const formatLabel = useMemo(() => {
-    if (format === 'fhem-notify') return 'FHEM Notify-Definitionen';
-    if (format === 'ftui-automations') return 'FTUI3 Automations-Kacheln + Notify-Kommentar';
+    if (format === 'fhem-notify') return 'FHEM DOIF / at / notify Definitionen';
+    if (format === 'ftui-automations') return 'FTUI3 Automations-Kacheln + FHEM-Definitionen';
     if (format === 'project-json') return 'FTUI Studio Projekt-JSON';
     return 'FTUI3 Web Components';
   }, [format]);
@@ -116,14 +117,15 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="text-xl font-semibold text-slate-900 dark:text-white tracking-tight">
-              FTUI3 HTML, FHEM-Notify & Projekt-Export
+              FTUI3 HTML, FHEM-Automationen (DOIF / at) &amp; Projekt-Export
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
               Fertiger FTUI3-Code für deinen FHEM-Server (z.B.{' '}
               <code className="font-mono text-xs text-slate-700 dark:text-slate-300">
                 /opt/fhem/www/ftui/index.html
               </code>
-              ), fertige FHEM-<code className="font-mono text-xs text-slate-700 dark:text-slate-300">notify</code>-Regeln
+              ), fertige FHEM-<code className="font-mono text-xs text-slate-700 dark:text-slate-300">DOIF</code>/
+              <code className="font-mono text-xs text-slate-700 dark:text-slate-300">at</code>-Definitionen
               sowie JSON-Projekt-Backups.
             </p>
           </div>
@@ -199,7 +201,7 @@ export const CodeExportView: React.FC<CodeExportViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
               }`}
             >
-              FHEM notify ({automations.length})
+              FHEM DOIF / at ({automations.length})
             </button>
             <button
               type="button"

@@ -1,12 +1,16 @@
-import { AutomationRule, FhemDevice } from '../types/ftui';
+import { AutomationFhemModule, AutomationRule, FhemDevice } from '../types/ftui';
+import { getModulePrefix } from '../utils/automationExport';
 
 export const DEFAULT_AUTOMATIONS: AutomationRule[] = [
   {
     id: 'auto_window_heating',
     name: 'Terrassentür offen → Heizung absenken',
-    fhemName: 'ntf_Terrasse_Heizung_Absenken',
-    description: 'Senkt die Solltemperatur im Wohnzimmer automatisch auf 16°C, sobald die Terrassentür geöffnet wird.',
+    fhemName: 'doif_Terrasse_Heizung',
+    fhemModule: 'DOIF',
+    description:
+      'Senkt die Solltemperatur im Wohnzimmer auf 16°C bei offener Tür und stellt sie per DOELSE beim Schließen wieder her.',
     enabled: true,
+    doifAlways: false,
     trigger: {
       deviceName: 'WZ_Terrassentuer',
       reading: 'state',
@@ -23,13 +27,26 @@ export const DEFAULT_AUTOMATIONS: AutomationRule[] = [
         delaySec: 0,
       },
     ],
+    elseActions: [
+      {
+        id: 'else_wh_1',
+        deviceName: 'WZ_Thermostat_Clima',
+        command: 'desired-temp',
+        value: '21.5',
+        delaySec: 0,
+      },
+    ],
   },
   {
     id: 'auto_pv_surplus',
     name: 'PV-Überschuss → Büro-Steckdose ein',
-    fhemName: 'ntf_PV_Ueberschuss_Buero',
-    description: 'Schaltet die Büro-Steckdose automatisch ein, wenn der Wechselrichter mindestens 2000 W liefert.',
+    fhemName: 'doif_PV_Ueberschuss_Buero',
+    fhemModule: 'DOIF',
+    description:
+      'Schaltet die Büro-Steckdose tagsüber automatisch ein, wenn der Wechselrichter mindestens 2000 W liefert.',
     enabled: true,
+    doifAlways: false,
+    doifTimeRange: '08:00-18:00',
     trigger: {
       deviceName: 'PV_Wechselrichter',
       reading: 'power',
@@ -54,37 +71,39 @@ export const DEFAULT_AUTOMATIONS: AutomationRule[] = [
         delaySec: 0,
       },
     ],
+    elseActions: [],
   },
   {
-    id: 'auto_evening_scene',
-    name: 'Abendmodus → Licht dimmen & Rollladen',
-    fhemName: 'ntf_Abendmodus_Wohnzimmer',
-    description: 'Schaltet die Deckenleuchte aus, dimmt die Stehlampe auf 35 % und fährt den Terrassen-Rollladen herunter.',
+    id: 'auto_sunset_evening',
+    name: 'Sonnenuntergang → Licht dimmen & Rollladen',
+    fhemName: 'at_Sonnenuntergang_Wohnzimmer',
+    fhemModule: 'at',
+    description:
+      'Fährt bei Sonnenuntergang automatisch den Terrassen-Rollladen herunter und dimmt die Stehlampe auf 35 %.',
     enabled: true,
     trigger: {
-      deviceName: 'Szene_Abendmodus',
+      deviceName: '',
       reading: 'state',
       operator: 'eq',
-      value: 'Abend',
+      value: 'on',
+    },
+    atSchedule: {
+      mode: 'sunset',
+      time: '19:30:00',
+      astroOffsetMin: 0,
+      weekdays: 'all',
     },
     conditions: [],
     actions: [
       {
         id: 'act_ev_1',
-        deviceName: 'WZ_Deckenlicht',
-        command: 'off',
-        value: '',
-        delaySec: 0,
-      },
-      {
-        id: 'act_ev_2',
         deviceName: 'WZ_Stehlampe',
         command: 'pct',
         value: '35',
         delaySec: 0,
       },
       {
-        id: 'act_ev_3',
+        id: 'act_ev_2',
         deviceName: 'WZ_Rollladen_Terrasse',
         command: 'pct',
         value: '15',
@@ -94,9 +113,15 @@ export const DEFAULT_AUTOMATIONS: AutomationRule[] = [
   },
 ];
 
-export function createNewAutomationRule(devices: FhemDevice[], count: number): AutomationRule {
-  const triggerDev = devices.find((d) => d.category === 'contact' || d.category === 'sensor') || devices[0];
-  const actionDev = devices.find((d) => d.setList.length > 0 && d.name !== triggerDev?.name) || devices[0];
+export function createNewAutomationRule(
+  devices: FhemDevice[],
+  count: number,
+  fhemModule: AutomationFhemModule = 'DOIF'
+): AutomationRule {
+  const triggerDev =
+    devices.find((d) => d.category === 'contact' || d.category === 'sensor') || devices[0];
+  const actionDev =
+    devices.find((d) => d.setList.length > 0 && d.name !== triggerDev?.name) || devices[0];
   const triggerReading = triggerDev ? Object.keys(triggerDev.readings)[0] || 'state' : 'state';
   const defaultVal =
     triggerDev?.category === 'contact'
@@ -105,18 +130,31 @@ export function createNewAutomationRule(devices: FhemDevice[], count: number): A
       ? String(triggerDev.readings[triggerReading])
       : 'on';
   const defaultCmd = actionDev?.setList[0] || 'on';
+  const prefix = getModulePrefix(fhemModule);
 
   return {
     id: `auto_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    name: `Neue Regel ${count + 1}`,
-    fhemName: `ntf_Regel_${count + 1}`,
+    name:
+      fhemModule === 'at'
+        ? `Neuer Zeitplan ${count + 1}`
+        : `Neue ${fhemModule}-Regel ${count + 1}`,
+    fhemName: `${prefix}Regel_${count + 1}`,
+    fhemModule,
     description: '',
     enabled: true,
+    doifAlways: false,
+    doifTimeRange: '',
     trigger: {
       deviceName: triggerDev?.name || '',
       reading: triggerReading,
       operator: 'eq',
       value: defaultVal,
+    },
+    atSchedule: {
+      mode: 'daily',
+      time: '07:00:00',
+      astroOffsetMin: 0,
+      weekdays: 'all',
     },
     conditions: [],
     actions: [
@@ -128,5 +166,6 @@ export function createNewAutomationRule(devices: FhemDevice[], count: number): A
         delaySec: 0,
       },
     ],
+    elseActions: [],
   };
 }

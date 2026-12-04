@@ -1,5 +1,6 @@
+import { getDashboardStyleConfig } from '../data/dashboardTemplates';
 import { getExportBackgroundCss } from '../data/pageBackgrounds';
-import { DashboardPage, DashboardWidget, FtuiProject } from '../types/ftui';
+import { DashboardPage, DashboardStyleId, DashboardWidget, FtuiProject } from '../types/ftui';
 
 function esc(value: string | number | undefined): string {
   return String(value ?? '')
@@ -15,15 +16,20 @@ function binding(device: string, reading?: string): string {
   return `${device}:${reading}`;
 }
 
-export function generateWidgetFtuiSnippet(w: DashboardWidget, indent = '    '): string {
+export function generateWidgetFtuiSnippet(
+  w: DashboardWidget,
+  indent = '    ',
+  dashboardStyle: DashboardStyleId = 'lovelace'
+): string {
   const dev = esc(w.deviceName || 'FHEM_Device');
   const primaryBind = esc(binding(w.deviceName, w.reading));
   const secondaryBind = w.secondaryReading ? esc(binding(w.deviceName, w.secondaryReading)) : '';
   const unitAttr = w.unit ? ` unit="${esc(w.unit)}"` : '';
+  const shape = getDashboardStyleConfig(dashboardStyle).ftuiTileShape;
   const lines: string[] = [];
 
   lines.push(
-    `${indent}<ftui-grid-tile row="${w.row}" col="${w.col}" width="${w.colSpan}" height="${w.rowSpan}" shape="round">`
+    `${indent}<ftui-grid-tile row="${w.row}" col="${w.col}" width="${w.colSpan}" height="${w.rowSpan}" shape="${shape}">`
   );
   lines.push(`${indent}  <header>${esc(w.title)}</header>`);
 
@@ -199,14 +205,20 @@ export function generateWidgetFtuiSnippet(w: DashboardWidget, indent = '    '): 
   return lines.join('\n');
 }
 
-export function generateFtui3PageHtml(page: DashboardPage, theme: 'dark' | 'light'): string {
+export function generateFtui3PageHtml(
+  page: DashboardPage,
+  theme: 'dark' | 'light',
+  dashboardStyle: DashboardStyleId = 'lovelace'
+): string {
+  const styleCfg = getDashboardStyleConfig(dashboardStyle);
   const tiles = page.widgets
     .slice()
     .sort((a, b) => a.row - b.row || a.col - b.col)
-    .map((w) => generateWidgetFtuiSnippet(w, '    '))
+    .map((w) => generateWidgetFtuiSnippet(w, '    ', dashboardStyle))
     .join('\n\n');
 
   const bgCss = getExportBackgroundCss(page.background, theme);
+  const extraStyleCss = styleCfg.exportExtraCss(theme);
 
   return `<!DOCTYPE html>
 <html lang="de">
@@ -220,18 +232,17 @@ export function generateFtui3PageHtml(page: DashboardPage, theme: 'dark' | 'ligh
   <link href="themes/${theme === 'dark' ? 'dark-theme.css' : 'bright-theme.css'}" rel="stylesheet" />
   <style>
     :root {
-      --grid-tile-radius: 16px;
-      --grid-gap: 14px;
+${styleCfg.exportRootCss(theme)}
     }
     body {
       margin: 0;
       min-height: 100vh;
       font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;${bgCss ? `\n      ${bgCss}` : ''}
-    }
+    }${extraStyleCss ? `\n${extraStyleCss}` : ''}
   </style>
 </head>
 <body>
-  <ftui-grid base-width="140" base-height="${page.rowHeight}" margin="14">
+  <ftui-grid base-width="140" base-height="${page.rowHeight}" margin="${styleCfg.gapPx}">
 ${tiles}
   </ftui-grid>
 </body>
@@ -240,8 +251,11 @@ ${tiles}
 }
 
 export function generateFullProjectFtui3Html(project: FtuiProject): string {
+  const dashboardStyle: DashboardStyleId = project.dashboardStyle || 'lovelace';
+  const styleCfg = getDashboardStyleConfig(dashboardStyle);
+
   if (project.pages.length <= 1 && project.pages[0]) {
-    return generateFtui3PageHtml(project.pages[0], project.theme);
+    return generateFtui3PageHtml(project.pages[0], project.theme, dashboardStyle);
   }
 
   const navButtons = project.pages
@@ -265,15 +279,17 @@ export function generateFullProjectFtui3Html(project: FtuiProject): string {
       const tiles = page.widgets
         .slice()
         .sort((a, b) => a.row - b.row || a.col - b.col)
-        .map((w) => generateWidgetFtuiSnippet(w, '      '))
+        .map((w) => generateWidgetFtuiSnippet(w, '      ', dashboardStyle))
         .join('\n\n');
       return `  <ftui-tab-view id="page_${idx + 1}">
-    <ftui-grid base-width="140" base-height="${page.rowHeight}" margin="14">
+    <ftui-grid base-width="140" base-height="${page.rowHeight}" margin="${styleCfg.gapPx}">
 ${tiles}
     </ftui-grid>
   </ftui-tab-view>`;
     })
     .join('\n\n');
+
+  const extraStyleCss = styleCfg.exportExtraCss(project.theme);
 
   return `<!DOCTYPE html>
 <html lang="de">
@@ -287,8 +303,7 @@ ${tiles}
   <link href="themes/${project.theme === 'dark' ? 'dark-theme.css' : 'bright-theme.css'}" rel="stylesheet" />
   <style>
     :root {
-      --grid-tile-radius: 16px;
-      --grid-gap: 14px;
+${styleCfg.exportRootCss(project.theme)}
     }
     body {
       margin: 0;
@@ -299,7 +314,7 @@ ${tiles}
       gap: 12px;
       padding: 14px 20px;
       border-bottom: 1px solid rgba(148, 163, 184, 0.18);
-    }${pageBgStyles ? `\n${pageBgStyles}` : ''}
+    }${extraStyleCss ? `\n${extraStyleCss}` : ''}${pageBgStyles ? `\n${pageBgStyles}` : ''}
   </style>
 </head>
 <body>
